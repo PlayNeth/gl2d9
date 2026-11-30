@@ -14,7 +14,7 @@
 
 namespace gl2d9 {
 
-#define GL2D9_VERSION "1.2.0"
+#define GL2D9_VERSION "1.2.1"
 
 enum { kDisplaySwitch, kDisplayWindow, kDisplayBorderless };
 enum { kVSyncAuto, kVSyncOn, kVSyncOff };
@@ -39,6 +39,7 @@ struct Config {
     int overlayBias = 1;               // passes laid on drawn surfaces pulled forward N depth steps (shader.cpp)
     int fpsLimit = 0;                  // frames per second at most (0: off), paced at the buffer swap
     int cpus = 1;                      // processors the game runs on (0: all): one, as the games' PCs had
+    bool dpiAware = true;              // the process handles the display's scaling itself (dpi.cpp)
     bool texLinear = false;            // point-filtered textures drawn bilinear (cut-outs keep theirs)
     int anisotropy = 0;                // anisotropic filtering on smoothly filtered textures (0, 2-16)
     int log = 0;                       // 0 off, 1 info, 2 trace (every call)
@@ -46,6 +47,11 @@ struct Config {
 };
 extern Config g_config;
 void LoadConfig(HMODULE self);
+// dpi.cpp. MakeDpiAware: dpiaware=, once, as the DLL is loaded (after LogInit: logged).
+// WindowDpi: the scaling of the window's monitor, 96 where Windows scales the process.
+void MakeDpiAware();
+UINT WindowDpi(HWND h);
+void AdjustWindowRectForDpi(RECT* r, DWORD style, bool menu, DWORD exStyle, UINT dpi);
 // Where the shader cache goes: beside this DLL, or (that folder not writable) in
 // %LOCALAPPDATA%\gl2d9 under the game's name. Empty: nowhere.
 std::wstring ShaderCachePath();

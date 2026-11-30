@@ -189,6 +189,10 @@ static void Apply(const std::string& key, const std::string& rawVal, const std::
         int b;
         if (ParseBool(v, &b)) g_config.shaderCache = b != 0;
         else ok = false;
+    } else if (key == "dpiaware") {
+        int b;
+        if (ParseBool(v, &b)) g_config.dpiAware = b != 0;
+        else ok = false;
     } else if (key == "log") {
         int b;
         if (v == "2" || v == "trace") g_config.log = 2;
@@ -364,11 +368,11 @@ void LogInit() {
     Log(1,
         "settings: display=%s stretch=%s filter=%s vsync=%s scale=%d d3d9=%s tmus=%d tmumemory=%d (0 = auto) "
         "fbmemory=%d "
-        "shadercache=%d overlaybias=%d voodoolook=%d fpslimit=%d cpus=%d texfilter=%s anisotropy=%d log=%d",
+        "shadercache=%d overlaybias=%d voodoolook=%d fpslimit=%d cpus=%d dpiaware=%d texfilter=%s anisotropy=%d log=%d",
         kDisplay[g_config.display], kStretch[g_config.stretch], kFilter[g_config.filter], kVSync[g_config.vsync],
         g_config.scale, g_config.systemD3D9 ? "system" : "game", g_config.tmus, g_config.tmuMB, g_config.fbMB,
         int(g_config.shaderCache), g_config.overlayBias, int(g_config.voodooLook), g_config.fpsLimit, g_config.cpus,
-        g_config.texLinear ? "linear" : "game", g_config.anisotropy, g_config.log);
+        int(g_config.dpiAware), g_config.texLinear ? "linear" : "game", g_config.anisotropy, g_config.log);
     g_crashHandler = AddVectoredExceptionHandler(0, CrashLogger);  // 0: after the handlers registered first
 }
 

@@ -1,0 +1,10 @@
+constant alpha k GREATER k: 0 of 256 wrong
+constant alpha k EQUAL k: 0 of 256 wrong
+constant alpha k LESS k: 0 of 256 wrong
+iterated alpha 127\.6 GREATER 127: not drawn
+iterated alpha 127\.0 GREATER 127: not drawn
+iterated alpha 100\.2 GREATER 100: not drawn
+iterated alpha 128\.4 GREATER 128: not drawn
+frame buffer write alpha k GREATER k: 0 of 256 wrong
+frame buffer write alpha k EQUAL k: 0 of 256 wrong
+frame buffer write alpha k LESS k: 0 of 256 wrong

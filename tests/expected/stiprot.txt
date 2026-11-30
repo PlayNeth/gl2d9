@@ -1,0 +1,2 @@
+rotate stipple, origin upper left: [0-9]+ pixels drawn, [0-9]{1,2} differ from the model
+rotate stipple, origin lower left: [0-9]+ pixels drawn, [0-9]{1,2} differ from the model

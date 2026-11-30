@@ -1,0 +1,3 @@
+w=5: read 2667, MAME 2667
+w=3000: read ba28, MAME ba28
+w=50000: read fb08, MAME fb08

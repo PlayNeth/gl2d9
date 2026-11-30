@@ -1,4 +1,4 @@
-; gl2d9 1.0.0 - 3dfx Glide (2.1 / 2.x / 3.x) on Direct3D 9. Every value here is the default.
+; gl2d9 - 3dfx Glide (2.1 / 2.x / 3.x) on Direct3D 9. Every value here is the default.
 ; Put the DLL the game uses (glide.dll, glide2x.dll or glide3x.dll) and this file next to
 ; the game's executable. A [game.exe] section overrides these for that game only.
 [gl2d9]
@@ -24,6 +24,10 @@ tmumemory=auto
 tmus=2
 ; frames per second at most (0: off), for games that run too fast
 fpslimit=0
+; on: the process handles the display's scaling itself (125%, 150%, ...): the real screen, the picture 1:1, a
+; window enlarged to match | off: Windows scales the game, blurred. Left alone when the game's manifest or
+; compatibility settings set it already
+dpiaware=on
 ; processors the game runs on: 1, as the single-core PCs of the era (early NFS and others break on more) | 0: all
 cpus=1
 ; resolution lists a game carries itself (Unreal engine's GlideDrv): only the monitor's modes, with display=switch

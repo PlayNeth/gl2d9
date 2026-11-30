@@ -1,0 +1,2 @@
+extensions: .*\(PALETTE6666 offered\)
+read 800f 001f

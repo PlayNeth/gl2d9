@@ -41,7 +41,7 @@ gl2d9 is a reimplementation of 3dfx's Glide: `glide.dll`, `glide2x.dll` and `gli
 Either install it into the prefix the game uses, from the folder you unzipped:
 
 ```sh
-WINEPREFIX=~/Games/foo ./install-gl2d9.sh install
+WINEPREFIX=~/Games/foo ./install.sh
 ```
 
 That copies all three DLLs into the prefix's 32-bit system folder (`syswow64` in a 64-bit prefix, `system32` in a 32-bit one), so every Glide game in the prefix uses gl2d9, and creates `C:\windows\gl2d9.ini` if there's none. Wine has no Glide of its own, so no DLL override is needed. Glide DLLs already there (nGlide or dgVoodoo, say) are kept as `*.pre-gl2d9`. A Glide DLL next to a game's exe is still loaded first: remove it for that game to use gl2d9. For Proton, the prefix is the game's `compatdata/<appid>/pfx` folder.
@@ -55,7 +55,7 @@ Set `log=1` in `gl2d9.ini` and start the game. `gl2d9.log` appears next to the g
 ## Uninstalling
 
 - **Windows:** delete the Glide DLL you copied from the game's folder.
-- **Wine / Proton:** `WINEPREFIX=~/Games/foo ./install-gl2d9.sh uninstall` removes gl2d9's DLLs from the prefix and puts back any it kept. It keeps `gl2d9.ini`.
+- **Wine / Proton:** `WINEPREFIX=~/Games/foo ./install.sh --uninstall` removes gl2d9's DLLs from the prefix and puts back any it kept. It keeps `gl2d9.ini`.
 - You can also delete `gl2d9.ini`, `gl2d9.log` and `gl2d9.shaders`.
 
 ---
@@ -73,6 +73,7 @@ Set `log=1` in `gl2d9.ini` and start the game. `gl2d9.log` appears next to the g
 ### Display
 
 - **Borderless by default:** the picture covers the primary monitor, scaled with its aspect kept. `display=window` shows it in a window, and `display=switch` changes the screen mode, as a Voodoo card did.
+- **Sharp on scaled displays:** the game is shown 1:1 on the real screen at 125%, 150% and other display scalings, its window in `display=window` enlarged to match (`dpiaware`), where Windows would stretch the picture of a program of the era and blur it.
 - **Scaling:** keep the aspect, fill the screen or scale by whole numbers, with linear, point or sharp-bilinear filtering.
 - **Higher resolution:** `scale` draws the game up to 8 times larger on the GPU (2: 640×480 at 1280×960).
 - **`voodoolook`:** the picture dithered to 16 bits with the Voodoo's 4×4 dither.
@@ -111,6 +112,7 @@ Recommended settings:
 | `display` | `borderless` | `borderless` | Nothing changes the screen mode: no reset or black flash when the game goes from DirectDraw menus to the Glide race, and instant Alt+Tab. For real mode changes, `switch` in dd2d9 only: only one of them may change the mode. |
 | `stretch`, `filter` | the same in both | the same in both | Menus and race scaled alike, with no jump when the game hands over. |
 | `cpus` | `1` (its default) | `1` (its default) | Both pick the same processor. |
+| `dpiaware` | `on` (its default) | `on` (its default) | It is one setting of the whole process: whichever DLL is loaded first sets it, and both scale a window alike. |
 | `vsync`, `d3d9` | `auto`, `system` | `auto`, `system` | The defaults. |
 | `fpslimit` | `0` | as needed | In the DLL that draws the part that runs too fast, usually the Glide 3D. |
 | `texfilter`, `anisotropy`, `overlaybias` | (for its own Direct3D) | as wanted | They act on whichever draws the 3D: for a Glide game, gl2d9. |
@@ -145,6 +147,7 @@ A `[gl2d9]` section applies to every game, and a `[game.exe]` section overrides 
 | `fbmemory` | `4`; `1`–`16`: frame buffer memory reported, MB |
 | `fpslimit` | `0` (off); frames per second at most, paced at the buffer swap |
 | `cpus` | `1`: the game runs on one processor; `0`: all |
+| `dpiaware` | `on`: the process handles the display's scaling (per monitor where Windows has it): the game sees the real screen, its picture is shown 1:1, and in `display=window` the window is enlarged by the scaling as far as the screen takes it; `off`: Windows scales the game, blurred. Left as it is when the game's manifest or compatibility settings set it, or when the game had made a window before it loaded Glide |
 | `filterresolutions` | `on`: with `display=switch`, Unreal-engine resolution lists trimmed to the monitor's modes (scaled, every mode works and the list is left as it is); `off` |
 | `shadercache` | `on`: compiled shaders kept in `gl2d9.shaders` next to the DLL; `off` |
 | `d3d9` | `system` (Windows' own `d3d9.dll`), `game` (the one in the game's folder, such as DXVK's) |
@@ -159,13 +162,13 @@ A `[gl2d9]` section applies to every game, and a `[game.exe]` section overrides 
 |---|---|
 | `glide.dll`, `glide2x.dll`, `glide3x.dll` | gl2d9 itself: the one the game loads. |
 | `gl2d9.ini` | Settings (see [Settings](#settings)). |
-| `install-gl2d9.sh` | Linux: installs gl2d9 into a Wine or Proton prefix, or removes it. |
+| `install.sh` | Linux: installs gl2d9 into a Wine or Proton prefix, or removes it (`--uninstall`). |
 | `gl2d9.log` | Next to the game's exe, with `log=1` or more. Send it with any bug report. |
 | `gl2d9.shaders` | The compiled shaders, next to the DLL (`shadercache`). Safe to delete. |
 
 ## Troubleshooting
 
-- **Nothing changes, and `log=1` writes no `gl2d9.log`:** the game isn't loading gl2d9. Check that the right DLL for the game is next to its exe (or, under Wine, run `install-gl2d9.sh install` for the game's prefix).
+- **Nothing changes, and `log=1` writes no `gl2d9.log`:** the game isn't loading gl2d9. Check that the right DLL for the game is next to its exe (or, under Wine, run `install.sh` for the game's prefix).
 - **The game doesn't start on Windows, and the log says Windows refused a Direct3D 9 device:** the game has Windows' own DirectDraw loaded. Put [dd2d9](https://github.com/PlayNeth/dd2d9) next to it as `ddraw.dll`.
 - **The game runs too fast, or its timing is off:** keep `cpus=1`, or set `fpslimit`.
 - **Hatched light maps, headlights or decals on the road:** raise `overlaybias`.

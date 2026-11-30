@@ -1,0 +1,1 @@
+dst alpha: f800 \(want f800\) green: 07e0 \(want 07e0\) depth: 8000 \(want 8000\)

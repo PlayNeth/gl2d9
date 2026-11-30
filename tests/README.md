@@ -4,12 +4,20 @@ Small Glide programs, each drawing one thing whose right result is known (and pr
 it reads back, where it reads something, at the fourth frame). Each draws 100000 frames and
 exits; a script runs them under a timeout and takes a screenshot.
 
-Build (needs 3dfx's open-sourced Glide tree, for its headers; gl2d9 itself built first is not
+Build (needs 3dfx's open-sourced Glide tree, for its headers, such as
+https://github.com/sezero/glide; gl2d9 itself built first is not
 needed, the import libraries are made from `src/*.def`):
 
     GLIDE_SRC=/path/to/glide tests/build.sh
 
-The programs go to `tests/bin/`. Put the matching gl2d9 DLL next to them.
+The programs go to `tests/bin/`. Put the matching gl2d9 DLL next to them, or let the runner:
+
+    tools/runtests.sh [build folder]
+
+It runs every program but `focus` under Wine with the build's DLLs, each in a folder of its
+own, checks what the ones that read values back print against `tests/expected/<name>.txt`,
+and saves each one's screen as `<name>.png` for the pictures below (see the script's first
+lines for its settings).
 
 Glide 2 (`glide2x.dll`; `g21win` loads `glide.dll`):
 

@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.2.1
+- **DPI awareness** (`dpiaware=on`, the default). A program that doesn't say it handles the
+  display's scaling is shown by Windows in a pretend 96-DPI screen and stretched: on a
+  display at 125% or more, gl2d9's picture was scaled a second time by Windows and blurred,
+  and the screen it covered was a smaller one than the real. gl2d9 now tells Windows the
+  process handles the scaling itself, as the DLL is loaded: the picture is shown 1:1 on the
+  real screen, and in `display=window` the window is enlarged by the scaling as far as the
+  screen takes it (640x480 at 150%: a 960x720 client area, the picture scaled with it), and
+  follows a move to a monitor of another scaling. Left as it is when the game's manifest or
+  Windows' compatibility settings set it already, or when the game had made a window before
+  it loaded Glide (the log says which). dd2d9 does the same for a game's DirectDraw:
+  whichever is loaded first sets it for the process.
+- **`install.sh`** takes the place of `install-gl2d9.sh`, as dd2d9's: `./install.sh` installs
+  the DLLs beside it (or the build's) into the prefix, `./install.sh --uninstall` removes
+  them. What it does is unchanged: another wrapper's Glide DLLs are kept as `*.pre-gl2d9` and
+  put back, `gl2d9.ini` is created if there's none and kept.
+- Tests: `tools/runtests.sh` runs the test programs under Wine with a build's DLLs, checks
+  what the ten that read values back print against `tests/expected/`, and saves each one's
+  screen. `tests/build.sh` takes the Glide tree with or without the `api/` folder above
+  `glide2x/` and with a `glide.h` that defines `GrState` itself, and links `g21win` against
+  `glide.dll`: linked against `glide2x.dll` like the rest, it found no `glide.dll` loaded and
+  ended at once.
+
 ## 1.2.0
 Under Wine, switching workspaces and back brings the game back (Nerf Arena Blast under
 openbox and i3), and a game's shaders are made as it loads, not at their first draw.

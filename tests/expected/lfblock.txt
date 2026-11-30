@@ -1,0 +1,2 @@
+8888 \+ read: 001f \(want 001f\)
+commit then draw: 07e0 \(want 07e0\)

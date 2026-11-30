@@ -169,6 +169,16 @@ LRESULT HookProcBody(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_w.quiet) return CallProc(nullptr, unicode, h, msg, wp, lp);
         if (msg == WM_SIZE) RefreshIfFree();
         break;
+    case 0x02E0:  // WM_DPICHANGED
+        // Window mode, moved to a monitor of another scaling (dpiaware=on): sized as Windows
+        // suggests. The game hears of it too, as of any message; programs of its time do
+        // nothing with it.
+        if (lp && g_board.open && g_w.display == kDisplayWindow) {
+            const RECT* r = reinterpret_cast<const RECT*>(lp);
+            SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        break;
     case WM_GETMINMAXINFO: {
         // A covering window may be larger than the default maximum tracking size.
         const LRESULT r = CallProc(orig, unicode, h, msg, wp, lp);

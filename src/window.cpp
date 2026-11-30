@@ -113,21 +113,47 @@ void Cover() {
     NoteOurStyle(m);
 }
 
-// An ordinary window, its client area the screen's size, centered on its monitor's work area.
+// Window mode's client area: the game's resolution, enlarged by the display's scaling
+// (dpiaware=on; 96 DPI is 100%) as far as the monitor's work area takes the window whole
+// (640x480 at 150%: 960x720, the picture scaled with it). `style`, `ex`: the window's, as
+// Windowed leaves them. *dpiOut: the scaling it is for.
+SIZE WindowedClient(HWND h, LONG style, LONG ex, const RECT& work, UINT* dpiOut) {
+    const UINT dpi = WindowDpi(h);
+    if (dpiOut) *dpiOut = dpi;
+    double scale = dpi / 96.0;
+    if (scale > 1.0) {
+        RECT frame = {0, 0, 0, 0};
+        AdjustWindowRectForDpi(&frame, DWORD(style), GetMenu(h) != nullptr, DWORD(ex), dpi);
+        const double fitW = double(work.right - work.left - (frame.right - frame.left)) / g_board.screenW;
+        const double fitH = double(work.bottom - work.top - (frame.bottom - frame.top)) / g_board.screenH;
+        scale = std::max(1.0, std::min(scale, std::min(fitW, fitH)));
+    }
+    return SIZE{LONG(g_board.screenW * scale + 0.5), LONG(g_board.screenH * scale + 0.5)};
+}
+
+// The style Windowed gives the window: a frameless game window gets a frame to move it by.
+LONG WindowedStyle(LONG style) { return style & WS_CAPTION ? style : (style & ~WS_POPUP) | WS_OVERLAPPEDWINDOW; }
+
+// An ordinary window, its client area WindowedClient's, centered on its monitor's work area.
 void Windowed() {
     if (!KeepGameStyle(g_w.hwnd)) return;
     LONG style = GetWindowLongW(g_w.hwnd, GWL_STYLE);
-    if (!(style & WS_CAPTION)) {  // a frameless game window: given a frame to move it by
-        style = (style & ~WS_POPUP) | WS_OVERLAPPEDWINDOW;
+    if (WindowedStyle(style) != style) {
+        style = WindowedStyle(style);
         SetWindowLongW(g_w.hwnd, GWL_STYLE, style);
     }
     const LONG ex = GetWindowLongW(g_w.hwnd, GWL_EXSTYLE) & ~WS_EX_TOPMOST;
     SetWindowLongW(g_w.hwnd, GWL_EXSTYLE, ex);
-    RECT r = {0, 0, g_board.screenW, g_board.screenH};
-    AdjustWindowRectEx(&r, DWORD(style), GetMenu(g_w.hwnd) != nullptr, DWORD(ex));
     MONITORINFO mi = {};
     mi.cbSize = sizeof(mi);
     GetMonitorInfoW(GameMonitor(g_w.hwnd), &mi);
+    UINT dpi = 96;
+    const SIZE client = WindowedClient(g_w.hwnd, style, ex, mi.rcWork, &dpi);
+    if (client.cx != g_board.screenW)
+        GL_LOG("window mode at %u DPI: the client area %ldx%ld (%d%%)", dpi, client.cx, client.cy,
+               int(client.cx * 100.0 / g_board.screenW + 0.5));
+    RECT r = {0, 0, client.cx, client.cy};
+    AdjustWindowRectForDpi(&r, DWORD(style), GetMenu(g_w.hwnd) != nullptr, DWORD(ex), dpi);
     const LONG w = r.right - r.left, h = r.bottom - r.top;
     const LONG x = mi.rcWork.left + std::max<LONG>(0, (mi.rcWork.right - mi.rcWork.left - w) / 2);
     const LONG y = mi.rcWork.top + std::max<LONG>(0, (mi.rcWork.bottom - mi.rcWork.top - h) / 2);
@@ -312,10 +338,16 @@ SIZE WindowClientSize() {
         const RECT m = MonitorRect(g_w.hwnd);
         return SIZE{m.right - m.left, m.bottom - m.top};
     }
-    // A window: Windowed's client size, the game's resolution, though the window may not be
-    // there yet (placed on its own thread, a game drawing on another).
-    if (g_w.display == kDisplayWindow && g_board.screenW > 0 && g_board.screenH > 0)
-        return SIZE{g_board.screenW, g_board.screenH};
+    // A window: Windowed's client size, though the window may not be there yet (placed on
+    // its own thread, a game drawing on another).
+    if (g_w.display == kDisplayWindow && g_board.screenW > 0 && g_board.screenH > 0) {
+        if (!g_w.hwnd) return SIZE{g_board.screenW, g_board.screenH};
+        MONITORINFO mi = {};
+        mi.cbSize = sizeof(mi);
+        GetMonitorInfoW(GameMonitor(g_w.hwnd), &mi);
+        return WindowedClient(g_w.hwnd, WindowedStyle(GetWindowLongW(g_w.hwnd, GWL_STYLE)),
+                              GetWindowLongW(g_w.hwnd, GWL_EXSTYLE) & ~WS_EX_TOPMOST, mi.rcWork, nullptr);
+    }
     if (g_w.hwnd && GetClientRect(g_w.hwnd, &c) && c.right > 0 && c.bottom > 0) return SIZE{c.right, c.bottom};
     return SIZE{g_board.screenW, g_board.screenH};
 }
