@@ -28,7 +28,8 @@ fpslimit=0
 ; window enlarged to match | off: Windows scales the game, blurred. Left alone when the game's manifest or
 ; compatibility settings set it already
 dpiaware=on
-; processors the game runs on: 1, as the single-core PCs of the era (early NFS and others break on more) | 0: all
+; processors the game's threads run on: 1, as the single-core PCs of the era (early NFS and others break on more);
+; sound, Direct3D 9, display driver and recorder threads stay on any | 0: all
 cpus=1
 ; resolution lists a game carries itself (Unreal engine's GlideDrv): only the monitor's modes, with display=switch
 filterresolutions=1

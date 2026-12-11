@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.3.0
+- **`cpus=` pins the game's threads, not the process** (dd2d9's). A machine of the time had
+  one processor, but the game had it to itself: the sound was mixed in the kernel and the
+  picture drawn by the card. Today the sound mixer, Direct3D 9 (DXVK's or wined3d's threads,
+  the display driver's) and a recorder's capture are threads of the game's process, and with
+  the whole process on one processor they took it from the game and from each other. Each
+  thread is now pinned as it starts, unless it starts in one of those modules (or in a
+  DirectDraw wrapper's `ddraw.dll`, such as dd2d9's presenter): the game's own threads, and
+  Windows' that call it back (winmm's timers and wave callbacks), stay on `cpus=`
+  processors. The log names each module whose threads are left free; `log=2` every thread.
+  A program that only probes for Glide gets its threads back when it frees the DLL, as
+  before.
+- **The crash log finds a crash's cause where the stack was broken** (dd2d9's): the registers,
+  the stack as return addresses only (a value right after a call instruction, in a module's
+  code), what called into a driver that crashed past its own calls, the thread's whole stack
+  by its limits (the game's and gl2d9's calls on it, each with its place from ESP), the
+  exception handler chain, and a line when AMD's hook DLL (`amdihk32.dll`) is in the crash.
+  The modules are read once per stack from the loader's list, and each part only if it can
+  be read when the loader lock can't be taken, so the crash log can't fault in place of the
+  game. The same exception seen twice (Wine calls the handlers again for an unhandled one) is
+  logged once.
+- **The log says how the process ended** (`log=1` and above): `ExitProcess` and
+  `TerminateProcess` called by the game's exe or a DLL in its folder, with who called them
+  and the calls that led there, and "the process exits" when it ends normally. A crash, or a
+  process killed from outside, ends it without that line.
+- **A second copy of a game running at the same time gets a log of its own**,
+  `gl2d9-<process id>.log` beside `gl2d9.log`, as does a second of gl2d9's DLLs in one
+  process (a game that loads `glide2x.dll` and `glide3x.dll` both): they wrote over each
+  other's lines in one file. Only the newest four such logs are kept.
+
 ## 1.2.1
 - **DPI awareness** (`dpiaware=on`, the default). A program that doesn't say it handles the
   display's scaling is shown by Windows in a pretend 96-DPI screen and stretched: on a

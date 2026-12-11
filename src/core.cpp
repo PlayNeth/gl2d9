@@ -135,6 +135,7 @@ FxBool CoreWinOpen(HWND hwnd, GrScreenResolution_t res, GrScreenRefresh_t refres
            origin == GR_ORIGIN_LOWER_LEFT ? "lower left" : "upper left", g_board.numColorBuffers, g_board.numAuxBuffers,
            static_cast<long>(refresh));
     CpusGlideUsed();
+    PatchExitImports();  // (the game's DLLs loaded since gl2d9 was)
     try {
         if (!WindowOpen(hwnd)) return FXFALSE;
         if (!RenderOpen(g_board.hwnd)) {

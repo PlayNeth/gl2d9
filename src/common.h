@@ -14,7 +14,7 @@
 
 namespace gl2d9 {
 
-#define GL2D9_VERSION "1.2.1"
+#define GL2D9_VERSION "1.3.0"
 
 enum { kDisplaySwitch, kDisplayWindow, kDisplayBorderless };
 enum { kVSyncAuto, kVSyncOn, kVSyncOff };
@@ -58,7 +58,10 @@ std::wstring ShaderCachePath();
 
 // ---------------------------------------------------------------- logging
 void LogInit();
-void ApplyCpus();                      // cpus=: the processors the process runs on (after LogInit: logged)
+// cpus.cpp. ApplyCpus: cpus=, the game's threads pinned (after LogInit: logged); whether they
+// are, and PinNewThread is to be called for each new one (DLL_THREAD_ATTACH).
+bool ApplyCpus();
+void PinNewThread();
 void CpusGlideUsed();                  // grSstWinOpen: the game uses Glide (cpus= stays when the DLL goes)
 void UndoCpusIfUnused();               // DLL unloaded, the process going on: cpus= undone if Glide went unused
 void LimitFrame();                     // fpslimit=: waits out the rest of the frame's time (at the buffer swap)
@@ -75,7 +78,9 @@ void PaceSwap(int slots);
 bool OnWine();
 void Log(int level, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
 void LogFlush(bool processExit);
-void CrashLoggerRemove();  // before the DLL is unloaded (FreeLibrary)
+void CrashLoggerRemove();   // before the DLL is unloaded (FreeLibrary)
+void PatchExitImports();    // log=1: ExitProcess and TerminateProcess logged from the game's modules (again: new ones)
+void PutBackExitImports();  // before the DLL is unloaded (FreeLibrary): the import slots it patched given back
 
 #define GL_LOG(...)                                                 \
     do {                                                            \

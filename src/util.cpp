@@ -2,9 +2,12 @@
 #include "common.h"
 
 #include <dwmapi.h>
+#include <share.h>
+#include <winternl.h>
 
 #include <algorithm>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -29,6 +32,9 @@ static std::vector<std::wstring> g_iniLoaded;  // config files that were read
 static std::vector<std::wstring> g_iniErrors;  // unknown keys / bad values
 static PVOID g_crashHandler;                   // CrashLogger registration
 static LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* ep);
+namespace {
+void FindLoaderLock();  // (the crashes' part, below)
+}
 
 static std::wstring ModulePath(HMODULE m) {
     std::wstring s(kPathMax, L'\0');
@@ -309,6 +315,52 @@ void LoadConfig(HMODULE self) {
     }
 }
 
+// The logs of other copies (<stem>-<process id>.log) beside `stem`'s: the newest kKeep kept, the
+// rest deleted, `own` aside. One that's open (a copy still running) isn't deleted: Windows
+// refuses it. Without this, a game that starts copies of itself left one more beside it every
+// time. In one pass: the newest seen so far kept, the one each newer file puts out of them
+// deleted.
+static void TrimCopyLogs(const std::wstring& stem, const std::wstring& own) {
+    constexpr int kKeep = 4;
+    struct Kept {
+        FILETIME written;
+        std::wstring path;
+    } kept[kKeep];
+    int count = 0;
+    const std::wstring dir = DirOf(stem);
+    const std::wstring name = stem.substr(dir.size()) + L"-";
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((stem + L"-*.log").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        // Only <stem>-<digits>.log: not a file of the game's that happens to match.
+        const wchar_t* f = fd.cFileName;
+        const size_t len = wcslen(f);
+        if (len <= name.size() + 4 || _wcsnicmp(f, name.c_str(), name.size()) != 0 ||
+            _wcsicmp(f + len - 4, L".log") != 0 || (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            continue;
+        size_t i = name.size();
+        while (i < len - 4 && f[i] >= L'0' && f[i] <= L'9') i++;
+        if (i != len - 4) continue;
+        std::wstring path = dir + f;
+        if (_wcsicmp(path.c_str(), own.c_str()) == 0) continue;
+        if (count < kKeep) {
+            kept[count++] = {fd.ftLastWriteTime, std::move(path)};
+            continue;
+        }
+        int oldest = 0;
+        for (int k = 1; k < kKeep; k++)
+            if (CompareFileTime(&kept[k].written, &kept[oldest].written) < 0) oldest = k;
+        if (CompareFileTime(&fd.ftLastWriteTime, &kept[oldest].written) <= 0) {
+            DeleteFileW(path.c_str());  // older than all kept
+        } else {
+            DeleteFileW(kept[oldest].path.c_str());  // put out by a newer one
+            kept[oldest] = {fd.ftLastWriteTime, std::move(path)};
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
 void LogInit() {
     InitializeCriticalSection(&g_logLock);
     std::wstring found = g_iniLoaded.empty() ? L"no gl2d9.ini found" : L"config: " + g_iniLoaded.back();
@@ -335,11 +387,25 @@ void LogInit() {
     n = GetTempPathW(DWORD(tmp.size()), &tmp[0]);
     if (n && n < tmp.size()) candidates.push_back(tmp.substr(0, n) + L"gl2d9.log");
 
+    // Others kept from writing it while it's open: a game that starts another copy of itself
+    // while the first runs had both writing over each other's lines from the start of one file
+    // (and a game that loads two of gl2d9's DLLs, glide2x.dll and glide3x.dll, the same). The
+    // second gets gl2d9-<process id>.log beside it.
     for (const auto& c : candidates) {
-        g_logFile = _wfopen(c.c_str(), L"w");
+        g_logFile = _wfsopen(c.c_str(), L"w", _SH_DENYWR);
         if (g_logFile) {
             g_logPath = c;
             break;
+        }
+        if (c.size() > 4 && GetFileAttributesW(c.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            const std::wstring own =
+                c.substr(0, c.size() - 4) + L"-" + std::to_wstring(GetCurrentProcessId()) + L".log";
+            g_logFile = _wfsopen(own.c_str(), L"w", _SH_DENYWR);
+            if (g_logFile) {
+                g_logPath = own;
+                TrimCopyLogs(c.substr(0, c.size() - 4), own);
+                break;
+            }
         }
         DebugMsg(L"cannot write log file " + c);
     }
@@ -373,51 +439,472 @@ void LogInit() {
         g_config.scale, g_config.systemD3D9 ? "system" : "game", g_config.tmus, g_config.tmuMB, g_config.fbMB,
         int(g_config.shaderCache), g_config.overlayBias, int(g_config.voodooLook), g_config.fpsLimit, g_config.cpus,
         int(g_config.dpiAware), g_config.texLinear ? "linear" : "game", g_config.anisotropy, g_config.log);
+    FindLoaderLock();
     g_crashHandler = AddVectoredExceptionHandler(0, CrashLogger);  // 0: after the handlers registered first
+    PatchExitImports();
 }
 
 void CrashLoggerRemove() {
     if (g_crashHandler) RemoveVectoredExceptionHandler(g_crashHandler);
+    g_crashHandler = nullptr;
 }
 
-// The module whose image (past its headers) contains `addr`, or null.
-static HMODULE ModuleAt(const void* addr) {
-    if (reinterpret_cast<ULONG_PTR>(addr) < 0x10000) return nullptr;  // null and small values: no module
-    HMODULE m = nullptr;
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            static_cast<LPCWSTR>(addr), &m) ||
-        !m)
-        return nullptr;
-    const auto* base = reinterpret_cast<const uint8_t*>(m);
+// ---------------------------------------------------------------- crashes and exits (dd2d9's)
+//
+// The modules are taken from the loader's own list once per stack logged (TakeModules) and
+// looked up by address in it: a stack has up to a megabyte of values, and GetModuleHandleExW
+// for each took the loader lock each time. In the crash handler the loader lock is only tried:
+// a thread that crashed holding it (or another one holding it) would hang the handler; the
+// list is then read without it, as it is at that moment, each part only if it can be read.
+
+// NtCurrentTeb, out of line: inlined, the compiler's bounds check takes its read of fs:[0x18]
+// for one of address 0x18 and warns at every use.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+__attribute__((noinline)) static _TEB* CurrentTeb() { return NtCurrentTeb(); }
+#pragma GCC diagnostic pop
+
+namespace {
+
+struct StackModule {
+    ULONG_PTR base, headersEnd, end;
+    ULONG_PTR code[8][2];  // its executable sections (start, end)
+    int codeRanges;        // -1: more than 8, its headers read as needed (if they still can be)
+    char name[48];
+};
+
+constexpr int kMaxModules = 512;
+StackModule g_modules[kMaxModules];
+int g_moduleCount;
+SRWLOCK g_modulesLock = SRWLOCK_INIT;  // g_modules, for the whole of one stack's logging
+
+using LdrLockFn = LONG(NTAPI*)(ULONG flags, ULONG* disposition, ULONG_PTR* cookie);
+using LdrUnlockFn = LONG(NTAPI*)(ULONG flags, ULONG_PTR cookie);
+LdrLockFn g_ldrLock;
+LdrUnlockFn g_ldrUnlock;
+
+void FindLoaderLock() {
+    const HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    if (!nt) return;
+    g_ldrLock = reinterpret_cast<LdrLockFn>(reinterpret_cast<void*>(GetProcAddress(nt, "LdrLockLoaderLock")));
+    g_ldrUnlock = reinterpret_cast<LdrUnlockFn>(reinterpret_cast<void*>(GetProcAddress(nt, "LdrUnlockLoaderLock")));
+    if (!g_ldrLock || !g_ldrUnlock) g_ldrLock = nullptr, g_ldrUnlock = nullptr;
+}
+
+// Whether `n` bytes at `p` can be read, asked of the memory manager: without the loader lock
+// the list can change as it's read (another thread loading or unloading a DLL), and a fault
+// here would be gl2d9's own crash in place of the game's.
+bool Readable(const void* p, size_t n) {
+    constexpr DWORD kRead = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                            PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    auto a = reinterpret_cast<ULONG_PTR>(p);
+    while (n) {
+        MEMORY_BASIC_INFORMATION mi;
+        if (!VirtualQuery(reinterpret_cast<const void*>(a), &mi, sizeof mi) || mi.State != MEM_COMMIT ||
+            (mi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) || !(mi.Protect & kRead))
+            return false;
+        const ULONG_PTR end = reinterpret_cast<ULONG_PTR>(mi.BaseAddress) + mi.RegionSize;
+        if (end <= a) return false;
+        if (end - a >= n) return true;
+        n -= end - a;
+        a = end;
+    }
+    return true;
+}
+
+// A module's NT headers, its section table readable too (`check`: each part only if Readable),
+// or null.
+const IMAGE_NT_HEADERS* NtHeaders(const BYTE* base, bool check) {
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (check && !Readable(dos, sizeof *dos)) return nullptr;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x10000) return nullptr;
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
-    const ULONG_PTR off = static_cast<const uint8_t*>(addr) - base;
-    if (static_cast<const uint8_t*>(addr) < base || off < nt->OptionalHeader.SizeOfHeaders ||
-        off >= nt->OptionalHeader.SizeOfImage)
+    if (check && !Readable(nt, sizeof *nt)) return nullptr;
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return nullptr;
+    if (check && !Readable(IMAGE_FIRST_SECTION(nt), nt->FileHeader.NumberOfSections * sizeof(IMAGE_SECTION_HEADER)))
         return nullptr;
-    return m;
+    return nt;
 }
 
-// "module.dll+0x1234" for a code address, or the bare address outside any module. (No
-// allocation: called by CrashLogger, maybe with the memory run out.)
-static void DescribeAddress(const void* addr, char* out, size_t size) {
-    if (HMODULE m = ModuleAt(addr)) {
-        wchar_t path[MAX_PATH] = L"";
-        GetModuleFileNameW(m, path, MAX_PATH);
-        const wchar_t* name = wcsrchr(path, L'\\');
-        name = name ? name + 1 : path;
-        char narrow[MAX_PATH * 3] = "";
-        WideCharToMultiByte(CP_UTF8, 0, name, -1, narrow, sizeof(narrow), nullptr, nullptr);
-        snprintf(out, size, "%s+0x%lx", narrow,
-                 static_cast<unsigned long>(static_cast<const char*>(addr) - reinterpret_cast<const char*>(m)));
-    } else {
-        snprintf(out, size, "%p", addr);
+// `check`: the loader lock isn't held, each part read only if Readable.
+void AddModule(const BYTE* base, const UNICODE_STRING& path, bool check) {
+    const IMAGE_NT_HEADERS* nt = NtHeaders(base, check);
+    if (!nt) return;
+    StackModule& m = g_modules[g_moduleCount];
+    m.base = reinterpret_cast<ULONG_PTR>(base);
+    m.headersEnd = m.base + nt->OptionalHeader.SizeOfHeaders;
+    m.end = m.base + nt->OptionalHeader.SizeOfImage;
+    m.codeRanges = 0;
+    const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+    for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++, sec++) {
+        if (!(sec->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+        if (m.codeRanges == 8) {
+            m.codeRanges = -1;
+            break;
+        }
+        m.code[m.codeRanges][0] = m.base + sec->VirtualAddress;
+        m.code[m.codeRanges][1] = m.base + sec->VirtualAddress + sec->Misc.VirtualSize;
+        m.codeRanges++;
+    }
+    // Its file name, without the folder.
+    const int chars = path.Buffer && (!check || Readable(path.Buffer, path.Length)) ? path.Length / 2 : 0;
+    int start = chars;
+    while (start > 0 && path.Buffer[start - 1] != L'\\' && path.Buffer[start - 1] != L'/') start--;
+    const int n = chars > start ? WideCharToMultiByte(CP_ACP, 0, path.Buffer + start, chars - start, m.name,
+                                                      sizeof(m.name) - 1, nullptr, nullptr)
+                                : 0;
+    int len = n > 0 ? n : 0;
+    // (A name too long for it, or not in the code page: its first characters, plainly.)
+    if (!len)
+        for (int i = start; i < chars && len < int(sizeof(m.name)) - 1; i++)
+            m.name[len++] = path.Buffer[i] < 0x80 ? char(path.Buffer[i]) : '?';
+    m.name[len] = 0;
+    if (!len) snprintf(m.name, sizeof(m.name), "%p", static_cast<const void*>(base));
+    g_moduleCount++;
+}
+
+// The loaded modules, sorted by address. `tryLock`: in the crash handler (see above).
+void TakeModules(bool tryLock) {
+    ULONG disposition = 0;
+    ULONG_PTR cookie = 0;
+    bool locked = false;
+    if (g_ldrLock) locked = g_ldrLock(tryLock ? 2 : 0, &disposition, &cookie) >= 0 && disposition == 1;
+    g_moduleCount = 0;
+    const PEB* peb = CurrentTeb()->ProcessEnvironmentBlock;
+    const LIST_ENTRY* head = peb && peb->Ldr ? &peb->Ldr->InMemoryOrderModuleList : nullptr;
+    // (Bounded: unlocked, a list changing meanwhile could loop.)
+    const bool check = !locked;
+    if (head && check && !Readable(head, sizeof *head)) head = nullptr;
+    int steps = 0;
+    for (const LIST_ENTRY* e = head ? head->Flink : nullptr;
+         e && e != head && g_moduleCount < kMaxModules && steps < 4 * kMaxModules; e = e->Flink, steps++) {
+        // (CONTAINING_RECORD without its member access through a null pointer.)
+        const auto* d = reinterpret_cast<const LDR_DATA_TABLE_ENTRY*>(
+            reinterpret_cast<const BYTE*>(e) - offsetof(LDR_DATA_TABLE_ENTRY, InMemoryOrderLinks));
+        if (check && !Readable(d, sizeof *d)) break;
+        if (d->DllBase) AddModule(static_cast<const BYTE*>(d->DllBase), d->FullDllName, check);
+    }
+    if (locked) g_ldrUnlock(0, cookie);
+    for (int i = 1; i < g_moduleCount; i++)
+        for (int j = i; j > 0 && g_modules[j - 1].base > g_modules[j].base; j--)
+            std::swap(g_modules[j], g_modules[j - 1]);
+}
+
+// The module whose image (past its headers) holds `a`.
+const StackModule* FindModule(ULONG_PTR a) {
+    int lo = 0, hi = g_moduleCount - 1, at = -1;
+    while (lo <= hi) {
+        const int mid = (lo + hi) / 2;
+        if (g_modules[mid].base <= a) {
+            at = mid;
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if (at < 0) return nullptr;
+    const StackModule& m = g_modules[at];
+    return a >= m.headersEnd && a < m.end ? &m : nullptr;
+}
+
+// The module loaded at `base` (an HMODULE).
+const StackModule* ModuleBased(const void* base) {
+    for (int i = 0; i < g_moduleCount; i++)
+        if (g_modules[i].base == reinterpret_cast<ULONG_PTR>(base)) return &g_modules[i];
+    return nullptr;
+}
+
+// Whether `a`, in `m`, looks like a return address: in an executable section, right after a
+// call instruction (E8 rel32, or FF /2 in its register, [reg], disp8, disp32 and SIB forms).
+// Old values on a stack (text, offsets into data) fail it.
+bool LooksReturned(const StackModule& m, ULONG_PTR a) {
+    bool code = false;
+    if (m.codeRanges >= 0) {
+        for (int i = 0; i < m.codeRanges && !code; i++) code = a >= m.code[i][0] + 8 && a < m.code[i][1];
+    } else if (const IMAGE_NT_HEADERS* nt = NtHeaders(reinterpret_cast<const BYTE*>(m.base), true)) {
+        // (Read again, after the snapshot: the module may have been unloaded since.)
+        const IMAGE_SECTION_HEADER* sec = IMAGE_FIRST_SECTION(nt);
+        for (WORD i = 0; i < nt->FileHeader.NumberOfSections && !code; i++, sec++)
+            code = (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) && a >= m.base + sec->VirtualAddress + 8 &&
+                   a < m.base + sec->VirtualAddress + sec->Misc.VirtualSize;
+    }
+    if (!code) return false;
+    const auto* p = reinterpret_cast<const BYTE*>(a);
+    if (p[-5] == 0xE8) return true;
+    for (int len = 2; len <= 7; len++)
+        if (p[-len] == 0xFF && ((p[-len + 1] >> 3) & 7) == 2) return true;
+    return false;
+}
+
+// The return address at `p`, if it is one: its module, else null.
+const StackModule* ReturnAt(const ULONG_PTR* p) {
+    const StackModule* m = FindModule(*p);
+    return m && LooksReturned(*m, *p) ? m : nullptr;
+}
+
+// Appends "module+0x1234" (`at` in `m`, or the bare address), with ", " before all but the
+// first, and `suffix`. False when the line is full.
+bool Append(char* line, size_t size, size_t& used, int& count, const StackModule* m, ULONG_PTR at,
+            const char* suffix = "") {
+    const int w =
+        m ? snprintf(line + used, size - used, "%s%s+0x%lx%s", count ? ", " : "", m->name,
+                     static_cast<unsigned long>(at - m->base), suffix)
+          : snprintf(line + used, size - used, "%s%p%s", count ? ", " : "", reinterpret_cast<void*>(at), suffix);
+    if (w < 0 || size_t(w) >= size - used) {
+        line[used] = 0;
+        return false;
+    }
+    used += size_t(w);
+    count++;
+    return true;
+}
+
+// " @esp+0x10" / " @esp-0x10": where `p` is from `esp`.
+const char* FromEsp(char* out, size_t size, const ULONG_PTR* p, ULONG_PTR esp) {
+    const ULONG_PTR a = reinterpret_cast<ULONG_PTR>(p);
+    snprintf(out, size, " @esp%c0x%lx", a < esp ? '-' : '+', static_cast<unsigned long>(a < esp ? esp - a : a - esp));
+    return out;
+}
+
+// The stack holding `sp`, [low, top): the thread's own by its limits when `sp` is in it, else
+// the committed region around `sp`. False when `sp` is in neither.
+bool StackAround(const ULONG_PTR* sp, const ULONG_PTR*& low, const ULONG_PTR*& top) {
+    const NT_TIB* tib = reinterpret_cast<const NT_TIB*>(CurrentTeb());
+    low = static_cast<const ULONG_PTR*>(tib->StackLimit);
+    top = static_cast<const ULONG_PTR*>(tib->StackBase);
+    if (sp >= low && sp < top) return true;
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!VirtualQuery(sp, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
+    low = static_cast<const ULONG_PTR*>(mbi.BaseAddress);
+    top = reinterpret_cast<const ULONG_PTR*>(static_cast<const char*>(mbi.BaseAddress) + mbi.RegionSize);
+    return true;
+}
+
+// Logs the return addresses from `sp` up, innermost first: up to 24, those of `skip` left out,
+// and an address again right after itself (a loop's) only once. `amd`, when given, is set if
+// AMD's hook DLL is among them. Returns whether one of the game's or gl2d9's is.
+bool LogReturns(const ULONG_PTR* sp, const char* label, const StackModule* skip, bool* amd) {
+    const ULONG_PTR* low;
+    const ULONG_PTR* top;
+    if (!StackAround(sp, low, top)) {
+        Log(1, "  %s: none (the stack pointer is in no stack)", label);
+        return false;
+    }
+    const StackModule* exe = ModuleBased(GetModuleHandleW(nullptr));
+    const StackModule* self = FindModule(reinterpret_cast<ULONG_PTR>(&LogReturns));
+    char line[24 * 64];
+    size_t used = 0;
+    int count = 0;
+    bool own = false;
+    ULONG_PTR last = 0;
+    for (const ULONG_PTR* p = sp; p < top && count < 24; p++) {
+        const StackModule* m = ReturnAt(p);
+        if (!m || m == skip || *p == last) continue;
+        last = *p;
+        if (!Append(line, sizeof(line), used, count, m, *p)) break;
+        if (m == exe || m == self) own = true;
+        if (amd && !_stricmp(m->name, "amdihk32.dll")) *amd = true;
+    }
+    Log(1, "  %s: %s", label, count ? line : "none");
+    return own;
+}
+
+// The crash's stack (see CrashLogger), with the modules taken (g_modulesLock held).
+void LogCrashStack(const EXCEPTION_RECORD* er, const CONTEXT* c) {
+    Log(1, "  registers: eip %08lx esp %08lx ebp %08lx eax %08lx ebx %08lx ecx %08lx edx %08lx esi %08lx edi %08lx",
+        c->Eip, c->Esp, c->Ebp, c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi);
+    const auto* sp = reinterpret_cast<const ULONG_PTR*>(c->Esp);
+    const StackModule* faulted = FindModule(reinterpret_cast<ULONG_PTR>(er->ExceptionAddress));
+    bool amd = faulted && !_stricmp(faulted->name, "amdihk32.dll");
+    const bool own = LogReturns(sp, "stack (return addresses, innermost first)", nullptr, &amd);
+    const StackModule* exe = ModuleBased(GetModuleHandleW(nullptr));
+    const StackModule* self = FindModule(reinterpret_cast<ULONG_PTR>(&LogCrashStack));
+    // A crash in another module (a driver's) whose own calls filled that line before any of
+    // the game's or gl2d9's: what called into it, past them. The module is the faulting
+    // address's, or for a jump to nowhere, the innermost one on the stack.
+    const ULONG_PTR* low;
+    const ULONG_PTR* top;
+    const bool inStack = StackAround(sp, low, top);
+    const StackModule* crashed = faulted;
+    for (const ULONG_PTR* p = sp; !crashed && inStack && p < top && p < sp + 512; p++) crashed = ReturnAt(p);
+    if (!own && crashed && crashed != exe && crashed != self) {
+        char label[96];
+        snprintf(label, sizeof(label), "stack outside %s (return addresses, innermost first)", crashed->name);
+        LogReturns(sp, label, crashed, &amd);
+    }
+    // The thread's whole stack by its own limits, not ESP's (after a return through a broken
+    // stack ESP is anywhere): the calls into the game and gl2d9 found on it, outermost first,
+    // each with its place from ESP. The live chain, then older leftovers.
+    const NT_TIB* tib = reinterpret_cast<const NT_TIB*>(CurrentTeb());
+    const auto* base = static_cast<const ULONG_PTR*>(tib->StackBase);
+    const auto* limit = static_cast<const ULONG_PTR*>(tib->StackLimit);
+    Log(1, "  thread stack %p-%p", static_cast<const void*>(limit), static_cast<const void*>(base));
+    char line[16 * 80];
+    char where[24];
+    size_t used = 0;
+    int count = 0, lines = 0;
+    for (const ULONG_PTR* p = base - 1; p >= limit && lines < 8; p--) {
+        const StackModule* m = ReturnAt(p);
+        if (!m || (m != exe && m != self)) continue;
+        if (!Append(line, sizeof(line), used, count, m, *p, FromEsp(where, sizeof(where), p, c->Esp))) break;
+        if (count == 16) {
+            Log(1, "  whole stack, the game's and gl2d9's, outermost first (%d): %s", ++lines, line);
+            used = 0;
+            count = 0;
+        }
+    }
+    if (count) Log(1, "  whole stack, the game's and gl2d9's, outermost first (%d): %s", ++lines, line);
+    // The exception handler chain (FS:[0]): a record below ESP would be stale, its handler
+    // putting ESP back where nothing lives any more.
+    used = 0;
+    count = 0;
+    const auto* rec = static_cast<const EXCEPTION_REGISTRATION_RECORD*>(tib->ExceptionList);
+    for (int i = 0; i < 12 && rec && reinterpret_cast<ULONG_PTR>(rec) != ~ULONG_PTR(0); i++) {
+        const auto* r = reinterpret_cast<const ULONG_PTR*>(rec);
+        if (r < limit || r + 2 > base) {
+            Append(line, sizeof(line), used, count, nullptr, reinterpret_cast<ULONG_PTR>(rec), " (off the stack)");
+            break;
+        }
+        const ULONG_PTR handler = reinterpret_cast<ULONG_PTR>(rec->Handler);
+        if (!Append(line, sizeof(line), used, count, FindModule(handler), handler,
+                    FromEsp(where, sizeof(where), r, c->Esp)))
+            break;
+        rec = rec->Next;
+    }
+    Log(1, "  exception handlers, innermost first: %s", count ? line : "none");
+    if (amd)
+        Log(1,
+            "  AMD's hook DLL (amdihk32.dll, from Radeon Software) is in this crash: update the graphics "
+            "driver (a newer one fixed Mega Man X5's under dd2d9)");
+}
+
+// The game or a mod ending the process (log=1 and above): who, with which code. ExitProcess is
+// also told of by DllMain's detach (LogFlush); TerminateProcess of the process itself runs no
+// detach. Patched in the imports of the game's exe and of the DLLs in its folder.
+using ExitProcessFn = void(WINAPI*)(UINT);
+using TerminateProcessFn = BOOL(WINAPI*)(HANDLE, UINT);
+ExitProcessFn g_exitProcess;
+TerminateProcessFn g_terminateProcess;
+
+// "<call> from module+0x1234", then the calls that led there (from `frame` up): the modules
+// taken once for both.
+void LogExit(const char* call, const void* from, const void* frame) {
+    if (!g_logFile) return;
+    AcquireSRWLockExclusive(&g_modulesLock);
+    TakeModules(false);
+    const StackModule* m = FindModule(reinterpret_cast<ULONG_PTR>(from));
+    if (m)
+        Log(1, "%s from %s+0x%lx", call, m->name,
+            static_cast<unsigned long>(reinterpret_cast<ULONG_PTR>(from) - m->base));
+    else Log(1, "%s from %p", call, from);
+    LogReturns(static_cast<const ULONG_PTR*>(frame), "stack (return addresses, innermost first)", nullptr, nullptr);
+    ReleaseSRWLockExclusive(&g_modulesLock);
+}
+
+void WINAPI HookExitProcess(UINT code) {
+    char call[32];
+    snprintf(call, sizeof(call), "ExitProcess(0x%x)", code);
+    LogExit(call, __builtin_return_address(0), __builtin_frame_address(0));
+    g_exitProcess(code);
+}
+
+BOOL WINAPI HookTerminateProcess(HANDLE process, UINT code) {
+    if (GetProcessId(process) == GetCurrentProcessId()) {
+        char call[48];
+        snprintf(call, sizeof(call), "TerminateProcess(this process, 0x%x)", code);
+        LogExit(call, __builtin_return_address(0), __builtin_frame_address(0));
+    }
+    return g_terminateProcess(process, code);
+}
+
+struct PatchedSlot {
+    void** slot;
+    void* real;
+    void* hook;
+};
+std::vector<PatchedSlot>* g_patched;  // (put back as gl2d9 is unloaded: PutBackExitImports)
+
+bool WriteSlot(void** slot, void* value) {
+    DWORD old;
+    // Executable too: some linkers put the import table in the code section.
+    if (!VirtualProtect(slot, sizeof *slot, PAGE_EXECUTE_READWRITE, &old)) return false;
+    InterlockedExchangePointer(slot, value);  // (one aligned store: a call meanwhile sees one or the other)
+    VirtualProtect(slot, sizeof *slot, old, &old);
+    return true;
+}
+
+// The import slots of `m` holding one of `n` real functions (kernel32's exports, as the loader
+// bound them) set to its hook. A slot holding something else (another DLL's hook, such as
+// dd2d9's) is left: its owner logs the call.
+void PatchImports(HMODULE m, void* const* real, void* const* hook, int n) {
+    const auto* base = reinterpret_cast<const BYTE*>(m);
+    const IMAGE_NT_HEADERS* nt = NtHeaders(base, true);
+    if (!nt) return;
+    const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress || !dir.Size) return;
+    for (const auto* d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress);
+         Readable(d, sizeof *d) && d->Name; d++) {
+        for (auto* slot = reinterpret_cast<void**>(const_cast<BYTE*>(base) + d->FirstThunk);
+             Readable(slot, sizeof *slot) && *slot; slot++) {
+            for (int i = 0; i < n; i++) {
+                if (*slot != real[i] || !WriteSlot(slot, hook[i])) continue;
+                if (!g_patched) g_patched = new std::vector<PatchedSlot>;
+                g_patched->push_back({slot, real[i], hook[i]});
+                break;
+            }
+        }
     }
 }
 
-// Logs crashes: which module faulted, and the modules found on the stack (a
-// rough call chain). Exceptions are seen before any handler runs, so one that
-// the program then handles is logged too; the number logged is limited.
+}  // namespace
+
+// The exit hooks (log=1 and above) in the game's modules: its exe and the DLLs in its folder
+// (and below). Called as gl2d9 loads and as a board opens (the game's DLLs loaded since).
+void PatchExitImports() {
+    if (!g_logFile) return;
+    const HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+    if (!k32) return;
+    if (!g_exitProcess) {
+        g_exitProcess = reinterpret_cast<ExitProcessFn>(reinterpret_cast<void*>(GetProcAddress(k32, "ExitProcess")));
+        g_terminateProcess =
+            reinterpret_cast<TerminateProcessFn>(reinterpret_cast<void*>(GetProcAddress(k32, "TerminateProcess")));
+        if (!g_exitProcess || !g_terminateProcess) {
+            g_exitProcess = nullptr;
+            return;
+        }
+    }
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&PatchExitImports), &self);
+    const std::wstring dir = DirOf(ModulePath(nullptr));
+    std::vector<HMODULE> game;
+    AcquireSRWLockExclusive(&g_modulesLock);
+    TakeModules(false);
+    for (int i = 0; i < g_moduleCount; i++) game.push_back(reinterpret_cast<HMODULE>(g_modules[i].base));
+    ReleaseSRWLockExclusive(&g_modulesLock);
+    for (HMODULE m : game) {
+        if (m == self) continue;
+        const std::wstring path = ModulePath(m);
+        if (path.size() < dir.size() || _wcsnicmp(path.c_str(), dir.c_str(), dir.size()) != 0) continue;
+        void* const real[] = {reinterpret_cast<void*>(g_exitProcess), reinterpret_cast<void*>(g_terminateProcess)};
+        void* const hook[] = {reinterpret_cast<void*>(HookExitProcess), reinterpret_cast<void*>(HookTerminateProcess)};
+        PatchImports(m, real, hook, 2);
+    }
+}
+
+// gl2d9 unloaded while the process goes on: the slots it patched given back their functions
+// (those still holding its hooks: a module unloaded since, or patched over, is left).
+void PutBackExitImports() {
+    if (!g_patched) return;
+    for (const PatchedSlot& p : *g_patched)
+        if (Readable(p.slot, sizeof *p.slot) && *p.slot == p.hook) WriteSlot(p.slot, p.real);
+    delete g_patched;
+    g_patched = nullptr;
+}
+
+// Logs crashes: which module faulted, the registers and the stack (LogCrashStack). Exceptions
+// are seen before any handler runs, so one that the program then handles is logged too; the
+// number logged is limited.
 static LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* ep) {
     static LONG logged;
     const DWORD code = ep->ExceptionRecord->ExceptionCode;
@@ -446,10 +933,28 @@ static LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* ep) {
     }
     default: return EXCEPTION_CONTINUE_SEARCH;  // not a crash
     }
+    if (!g_logFile) return EXCEPTION_CONTINUE_SEARCH;
+    // The same exception seen again (Wine calls the handlers once more for an unhandled one, as
+    // its last chance): logged once.
+    static const void* lastAt;
+    static ULONG_PTR lastData;
+    const ULONG_PTR data =
+        ep->ExceptionRecord->NumberParameters >= 2 ? ep->ExceptionRecord->ExceptionInformation[1] : 0;
+    if (ep->ExceptionRecord->ExceptionAddress == lastAt && data == lastData && code != 0xE06D7363)
+        return EXCEPTION_CONTINUE_SEARCH;
+    lastAt = ep->ExceptionRecord->ExceptionAddress;
+    lastData = data;
     static LONG loggedThrows;
     if (InterlockedIncrement(code == 0xE06D7363 ? &loggedThrows : &logged) > 5) return EXCEPTION_CONTINUE_SEARCH;
-    char at[300];
-    DescribeAddress(ep->ExceptionRecord->ExceptionAddress, at, sizeof(at));
+    // Only tried: a crash while this thread logs a stack (or another thread does) gets its
+    // first line alone, rather than a hang.
+    const bool modules = TryAcquireSRWLockExclusive(&g_modulesLock);
+    if (modules) TakeModules(true);
+    char at[96];
+    const ULONG_PTR fault = reinterpret_cast<ULONG_PTR>(ep->ExceptionRecord->ExceptionAddress);
+    const StackModule* m = modules ? FindModule(fault) : nullptr;
+    if (m) snprintf(at, sizeof(at), "%s+0x%lx", m->name, static_cast<unsigned long>(fault - m->base));
+    else snprintf(at, sizeof(at), "%p", reinterpret_cast<void*>(fault));
     char detail[64] = "";
     if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2) {
         const ULONG_PTR kind = ep->ExceptionRecord->ExceptionInformation[0];
@@ -461,24 +966,13 @@ static LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* ep) {
     }
     Log(1, "exception 0x%08lx (%s%s) at %s - if the game crashed now, this is where", code, what, detail, at);
 #if defined(_M_IX86) || defined(__i386__)
-    // Return addresses: stack values that point into a loaded module. Only the
-    // committed memory region holding the stack pointer is read.
-    const auto* sp = reinterpret_cast<const ULONG_PTR*>(ep->ContextRecord->Esp);
-    MEMORY_BASIC_INFORMATION mbi;
-    if (!VirtualQuery(sp, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return EXCEPTION_CONTINUE_SEARCH;
-    const auto* top = reinterpret_cast<const ULONG_PTR*>(static_cast<const char*>(mbi.BaseAddress) + mbi.RegionSize);
-    // (A fixed buffer: a crash may come with the memory run out, and nothing here may throw.)
-    char chain[12 * 304] = "";
-    size_t used = 0;
-    int found = 0;
-    for (int i = 0; i < 512 && sp + i < top && found < 12; i++) {
-        if (!ModuleAt(reinterpret_cast<const void*>(sp[i]))) continue;
-        DescribeAddress(reinterpret_cast<const void*>(sp[i]), at, sizeof(at));
-        const int n = snprintf(chain + used, sizeof(chain) - used, "%s%s", found++ ? ", " : "", at);
-        if (n > 0) used = std::min(sizeof(chain) - 1, used + size_t(n));
-    }
-    Log(1, "  stack (modules found, innermost first): %s", found ? chain : "none");
+    // (A C++ throw, a game's own error handling: the calls that led to it only.)
+    if (modules && code == 0xE06D7363)
+        LogReturns(reinterpret_cast<const ULONG_PTR*>(ep->ContextRecord->Esp),
+                   "stack (return addresses, innermost first)", nullptr, nullptr);
+    else if (modules) LogCrashStack(ep->ExceptionRecord, ep->ContextRecord);
 #endif
+    if (modules) ReleaseSRWLockExclusive(&g_modulesLock);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -523,6 +1017,8 @@ void LogFlush(bool processExit) {
     } else {
         EnterCriticalSection(&g_logLock);
     }
+    // (A crash, or TerminateProcess, ends the process without this line.)
+    if (processExit) fprintf(g_logFile, "[%8lu %04lx] the process exits\n", GetTickCount(), GetCurrentThreadId());
     fflush(g_logFile);
     if (!processExit) {  // unloaded while the process goes on: a later load opens the file again
         fclose(g_logFile);
@@ -531,62 +1027,7 @@ void LogFlush(bool processExit) {
     LeaveCriticalSection(&g_logLock);
 }
 
-// ---------------------------------------------------------------- cpus=, fpslimit= (dd2d9's)
-
-// cpus= processors the process may run on: one logical processor per physical core (two
-// hyperthreads of one core would be about one core's worth), the first core last (it takes
-// most of the system's interrupts) when there are cores to spare. For games of the
-// single-core era whose timing breaks across cores.
-namespace {
-DWORD_PTR g_cpusBefore;  // the process's mask before cpus= (0: not changed)
-// Set in the process's environment once any of gl2d9's DLLs opens a board: a game may load
-// glide2x.dll and glide3x.dll both, and one freed mustn't undo cpus= under the other.
-const wchar_t kGlideUsed[] = L"GL2D9_GLIDE_USED";
-}  // namespace
-
-void ApplyCpus() {
-    if (g_config.cpus <= 0) return;
-    DWORD_PTR process = 0, system = 0;
-    if (!GetProcessAffinityMask(GetCurrentProcess(), &process, &system)) return;
-    std::vector<DWORD_PTR> cores;  // each core's first logical processor the process may use
-    DWORD len = 0;
-    GetLogicalProcessorInformation(nullptr, &len);
-    std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> info(len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) + 1);
-    len = DWORD(info.size() * sizeof(info[0]));
-    if (GetLogicalProcessorInformation(info.data(), &len)) {
-        for (DWORD i = 0; i < len / sizeof(info[0]); i++) {
-            if (info[i].Relationship != RelationProcessorCore) continue;
-            const DWORD_PTR usable = info[i].ProcessorMask & process;
-            if (usable) cores.push_back(usable & (~usable + 1));  // its lowest bit
-        }
-    }
-    if (cores.empty())  // no topology: the logical processors themselves
-        for (unsigned bit = 0; bit < sizeof(DWORD_PTR) * 8; bit++)
-            if (process & (DWORD_PTR(1) << bit)) cores.push_back(DWORD_PTR(1) << bit);
-    if (int(cores.size()) > g_config.cpus) std::rotate(cores.begin(), cores.begin() + 1, cores.end());  // core 0 last
-    DWORD_PTR mask = 0;
-    int count = 0;
-    for (DWORD_PTR c : cores) {
-        if (count >= g_config.cpus) break;
-        mask |= c;
-        count++;
-    }
-    if (!mask || !SetProcessAffinityMask(GetCurrentProcess(), mask)) return;
-    g_cpusBefore = process;
-    Log(1, "cpus: the game runs on %d processor(s) (mask 0x%lx)", count, static_cast<unsigned long>(mask));
-}
-
-// The processors are set as the DLL loads, before the game's own start-up (a game that times
-// or calibrates on one core before it opens Glide stays on it). A program that only probes for
-// Glide (loads the DLL, asks what hardware there is, then uses another renderer and frees it)
-// gets its processors back: used means a board opened (grSstWinOpen).
-void CpusGlideUsed() { SetEnvironmentVariableW(kGlideUsed, L"1"); }
-
-void UndoCpusIfUnused() {
-    if (!g_cpusBefore || GetEnvironmentVariableW(kGlideUsed, nullptr, 0)) return;
-    SetProcessAffinityMask(GetCurrentProcess(), g_cpusBefore);
-    g_cpusBefore = 0;
-}
+// ---------------------------------------------------------------- fpslimit= (dd2d9's)
 
 namespace {
 // Sleeps until QueryPerformanceCounter reaches `target`: a high-resolution waitable timer

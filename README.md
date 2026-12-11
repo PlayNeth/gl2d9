@@ -85,7 +85,7 @@ Set `log=1` in `gl2d9.ini` and start the game. `gl2d9.log` appears next to the g
 - **Texture filtering:** linear filtering of point-filtered textures, and anisotropic filtering; cut-outs keep theirs.
 - **`overlaybias`:** light maps, headlights and decals pulled forward one depth step, so they don't z-fight with the surface under them (NFS III's headlights).
 - **A frame limiter** for games that run too fast.
-- **One processor by default** (`cpus=1`), as the PCs of the time had: early NFS games' timing breaks on more.
+- **One processor for the game's threads by default** (`cpus=1`), as the PCs of the time had: early NFS games' timing breaks on more. The sound mixer's, Direct3D 9's, the display driver's and a recorder's threads stay on any processor, as the sound and the card were outside the game's processor then.
 
 ### Compatibility
 
@@ -146,7 +146,7 @@ A `[gl2d9]` section applies to every game, and a `[game.exe]` section overrides 
 | `tmus` | `2` or `1`: texture units reported |
 | `fbmemory` | `4`; `1`–`16`: frame buffer memory reported, MB |
 | `fpslimit` | `0` (off); frames per second at most, paced at the buffer swap |
-| `cpus` | `1`: the game runs on one processor; `0`: all |
+| `cpus` | `1`: the game's threads run on one processor (the sound's, Direct3D 9's, the display driver's and a recorder's on any); `0`: all |
 | `dpiaware` | `on`: the process handles the display's scaling (per monitor where Windows has it): the game sees the real screen, its picture is shown 1:1, and in `display=window` the window is enlarged by the scaling as far as the screen takes it; `off`: Windows scales the game, blurred. Left as it is when the game's manifest or compatibility settings set it, or when the game had made a window before it loaded Glide |
 | `filterresolutions` | `on`: with `display=switch`, Unreal-engine resolution lists trimmed to the monitor's modes (scaled, every mode works and the list is left as it is); `off` |
 | `shadercache` | `on`: compiled shaders kept in `gl2d9.shaders` next to the DLL; `off` |
@@ -163,7 +163,7 @@ A `[gl2d9]` section applies to every game, and a `[game.exe]` section overrides 
 | `glide.dll`, `glide2x.dll`, `glide3x.dll` | gl2d9 itself: the one the game loads. |
 | `gl2d9.ini` | Settings (see [Settings](#settings)). |
 | `install.sh` | Linux: installs gl2d9 into a Wine or Proton prefix, or removes it (`--uninstall`). |
-| `gl2d9.log` | Next to the game's exe, with `log=1` or more. Send it with any bug report. |
+| `gl2d9.log` | Next to the game's exe, with `log=1` or more. A copy of the game started while another runs writes `gl2d9-<process id>.log` beside it (the newest few are kept). Send it with any bug report. |
 | `gl2d9.shaders` | The compiled shaders, next to the DLL (`shadercache`). Safe to delete. |
 
 ## Troubleshooting
@@ -175,7 +175,7 @@ A `[gl2d9]` section applies to every game, and a `[game.exe]` section overrides 
 - **The game crashes once it has loaded many textures:** check `tmumemory`; `auto` gives Glide 2 games a Voodoo2's 4 MB per TMU.
 - **An Unreal-engine game offers resolutions the monitor can't show** (`display=switch`): keep `filterresolutions=on`, or use `display=borderless`, where every resolution works scaled.
 - **Recordings come out black or cut off:** use OBS's Game Capture (or Window Capture with the Windows 10 capture method) on the game's window; gl2d9 1.1.0 and later present it as any windowed Direct3D 9 game does.
-- **An Unreal-engine game stutters:** try `cpus=0` in a section for its exe (`[UnrealTournament.exe]`): with `cpus=1` its threads, and a recorder's, share one processor.
+- **An Unreal-engine game stutters:** try `cpus=0` in a section for its exe (`[UnrealTournament.exe]`): with `cpus=1` its own threads share one processor.
 - **Something else:** set `log=1` (or `2` for every Glide call) and please report the problem with `gl2d9.log`.
 
 ## Building from source
