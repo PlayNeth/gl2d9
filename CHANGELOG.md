@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1
+- **The crash log's whole-stack line no longer shows made-up entries** (such as
+  `ddraw.dll+0x8623e610`). It went on into the crash handler's own stack, which changes while
+  it is read, and read each value twice; it now stops where the handler's frames begin and
+  reads each value once. The exception handler chain leaves out the handler's own records too.
+
 ## 1.3.0
 - **`cpus=` pins the game's threads, not the process** (dd2d9's). A machine of the time had
   one processor, but the game had it to itself: the sound was mixed in the kernel and the
