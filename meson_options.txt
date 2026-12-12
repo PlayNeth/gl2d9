@@ -1,0 +1,4 @@
+option('ubsan', type : 'boolean', value : false,
+  description : 'Instrument the Glide DLLs with UndefinedBehaviorSanitizer (Clang: llvm-mingw)')
+option('asan', type : 'boolean', value : false,
+  description : 'Instrument the Glide DLLs with AddressSanitizer (Clang: llvm-mingw, ucrt variant; its runtime DLLs go beside them)')

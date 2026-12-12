@@ -77,7 +77,7 @@ for exe in "$here"/tests/bin/*.exe; do
     d=$O/$name
     rm -rf "$d"
     mkdir -p "$d"
-    cp "$exe" "$B"/glide.dll "$B"/glide2x.dll "$B"/glide3x.dll "$d"/
+    cp "$exe" "$B"/*.dll "$d"/  # (the Glide DLLs, and a sanitizer build's runtime)
     printf '[gl2d9]\nlog=1\n%s\n' "${INI:-}" > "$d/gl2d9.ini"
     (cd "$d" && ${X[@]+"${X[@]}"} bash -c "$one" run "$name" "$here/tests/expected/$name.txt")
     code=$?

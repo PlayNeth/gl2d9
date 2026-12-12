@@ -180,14 +180,21 @@ A `[gl2d9]` section applies to every game, and a `[game.exe]` section overrides 
 
 ## Building from source
 
-Requires MinGW-w64 (i686) and Meson.
+Requires Meson and an i686 mingw-w64 toolchain. Releases are built with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw)'s latest release, its `msvcrt` variant (the `ucrt` one needs the Universal C Runtime, which Windows Vista to 8.1 lack unless it's installed): put its `bin` folder on `PATH`. GCC's mingw-w64 builds it too (on Arch: `pacman -S mingw-w64-gcc meson`).
 
 ```sh
 meson setup build --cross-file build-win32.txt
 ninja -C build
 ```
 
-The output is `build/glide.dll`, `build/glide2x.dll` and `build/glide3x.dll`, statically linked.
+The output is `build/glide.dll`, `build/glide2x.dll` and `build/glide3x.dll`, statically linked, with no MinGW runtime to install.
+
+**Sanitizer builds** (for testing, not for playing; Clang only): `-Dubsan=true` adds UndefinedBehaviorSanitizer, which stops the game at the first report and says where; `-Dasan=true` adds AddressSanitizer, which catches reads and writes outside allocations and of freed memory. Both can be on at once. AddressSanitizer needs llvm-mingw's `ucrt` variant (the `msvcrt` one has no AddressSanitizer runtime), and its runtime goes beside the Glide DLLs: `libclang_rt.asan_dynamic-i386.dll`, `libc++.dll` and `libunwind.dll`, from the toolchain's `i686-w64-mingw32/bin`. The reports go to the game's standard error, which a game started from Explorer doesn't have: set `ASAN_OPTIONS=log_path=asan` and `UBSAN_OPTIONS=log_path=ubsan` before starting it for files named `asan.<pid>` and `ubsan.<pid>` (in the game's folder, or the folder it's started from). Under Wine they also show in the terminal.
+
+```sh
+meson setup build-san --cross-file build-win32.txt -Dasan=true -Dubsan=true
+ninja -C build-san
+```
 
 ---
 

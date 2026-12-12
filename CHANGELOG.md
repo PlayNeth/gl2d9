@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+- **Build:** the README says what releases are built with (llvm-mingw's Clang, `msvcrt`
+  variant; GCC still builds it). New `ubsan` and `asan` options build the DLLs with
+  UndefinedBehaviorSanitizer and AddressSanitizer, for testing. `tools/runtests.sh` copies
+  every DLL of the build folder beside each test program, a sanitizer build's runtime too.
+
 ## 1.3.1
 - **The crash log's whole-stack line no longer shows made-up entries** (such as
   `ddraw.dll+0x8623e610`). It went on into the crash handler's own stack, which changes while
