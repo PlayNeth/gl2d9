@@ -18,6 +18,7 @@ gl2d9 is a reimplementation of 3dfx's Glide: `glide.dll`, `glide2x.dll` and `gli
 - [Troubleshooting](#troubleshooting)
 - [Building from source](#building-from-source)
 - [For developers](#for-developers)
+- [How gl2d9 is made](#how-gl2d9-is-made)
 - [License](#license)
 
 ---
@@ -210,6 +211,17 @@ ninja -C build-san
 ### Tests
 
 `tests/` builds against 3dfx's open-sourced Glide tree for its headers (`GLIDE_SRC`); see [`tests/README.md`](tests/README.md). The Glide 2 and Glide 3 SDKs' own test programs are compared screenshot by screenshot between builds. [`CHANGELOG.md`](CHANGELOG.md) explains every change and what showed the need for it.
+
+---
+
+## How gl2d9 is made
+
+gl2d9 is developed with AI assistance for writing a good part of the code and digging into Glide and Direct3D 9 behaviour. I direct the work, review the changes and test them, so nothing ships just because it builds.
+
+What checks the work:
+
+- **Glide test suite and SDK:** `tools/runtests.sh` runs `tests/glide2` and `tests/glide3` programs against expected results (frame buffer, depth, W buffer, compare-to-bias, alpha, anti-aliasing, multipass, `PREFOG`, stipple, mirroring), and the Glide 2 and Glide 3 SDK test programs are compared screenshot by screenshot between builds.
+- **Games:** real Glide games on Windows and Wine/Proton, and user reports. [`CHANGELOG.md`](CHANGELOG.md) documents each change and what showed the need for it.
 
 ---
 
