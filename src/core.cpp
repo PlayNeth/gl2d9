@@ -265,7 +265,7 @@ void CoreSwap(int interval) {
     // aside: then not paced at all).
     const bool compositor = RenderPacedByCompositor();
     unlocked([paced, compositor] {
-        LimitFrame();
+        LimitFrame(g_config.fpsLimit);
         if (!compositor) LimitSwapInterval(paced);
     });
     if (!g_board.open || g_opened != board) return;
@@ -275,7 +275,7 @@ void CoreSwap(int interval) {
     if (shown && paced > 0 && RenderPacedByCompositor()) unlocked([paced] { PaceSwap(paced); });
     if (!g_board.open || g_opened != board) return;
     for (const int64_t start = QpcNow(); !RenderCaughtUp(start);) {
-        unlocked([] { SleepUntilQpc(QpcNow() + QpcFrequency() / 5000); });
+        unlocked([] { SleepUntilQpc(QpcNow() + QpcFreq() / 5000); });
         if (!g_board.open || g_opened != board) return;
     }
     WindowPump();

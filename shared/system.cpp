@@ -1,7 +1,9 @@
 // Small helpers: paths, the environment, UTF-8, Windows' own DLLs, and whether this is Wine.
-#include "configint.h"
+#include "shared.h"
 
-namespace gl2d9 {
+#include <winternl.h>
+
+namespace shared {
 
 std::wstring ModulePath(HMODULE m) {
     std::wstring s(kPathMax, L'\0');
@@ -58,4 +60,11 @@ bool OnWine() {
     return wine;
 }
 
-}  // namespace gl2d9
+// NtCurrentTeb, out of line: inlined, the compiler's bounds check takes its read of fs:[0x18]
+// for one of address 0x18 and warns at every use.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+__attribute__((noinline)) _TEB* CurrentTeb() { return NtCurrentTeb(); }
+#pragma GCC diagnostic pop
+
+}  // namespace shared

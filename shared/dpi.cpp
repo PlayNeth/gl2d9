@@ -1,16 +1,15 @@
 // DPI awareness (dpiaware=on, the default). A program that doesn't say it handles the
 // display's scaling (125%, 150%, ... in Windows' display settings) is shown by Windows in a
 // pretend 96-DPI screen, scaled up: the monitor's size it is told is smaller than the real
-// one (2560x1440 at 150%: 1707x960), and everything it shows, gl2d9's picture with it, is
-// stretched again by Windows and blurred. Every game of the Voodoo's time is such a program.
-// gl2d9 tells Windows the process handles the scaling itself, before the game makes its
+// one (2560x1440 at 150%: 1707x960), and everything it shows, the wrapper's picture with it, is
+// stretched again by Windows and blurred. Every game of the 1990s is such a program.
+// The wrapper tells Windows the process handles the scaling itself, before the game makes its
 // first window where it can: the screen is then the real one, the picture shown 1:1, and
-// the window, in window mode, is scaled by gl2d9 (Windowed, window.cpp), its image with it.
-// (dd2d9 does the same for the game's DirectDraw: whichever of the two is loaded first sets
-// it, and the other finds it set.)
-#include "common.h"
+// the window, in window mode, is scaled by the wrapper, its image with it. (With dd2d9 and
+// gl2d9 both in a game, whichever is loaded first sets it, and the other finds it set.)
+#include "shared.h"
 
-namespace gl2d9 {
+namespace shared {
 
 namespace {
 
@@ -40,26 +39,26 @@ BOOL CALLBACK FindOwnWindow(HWND h, LPARAM found) {
 
 }  // namespace
 
-void MakeDpiAware() {
+void MakeDpiAware(bool wanted) {
     const HMODULE user = GetModuleHandleW(L"user32.dll");
     if (!user) return;
     g_dpiForWindow = Proc<DpiForWindowFn>(user, "GetDpiForWindow");
     g_adjustForDpi = Proc<AdjustForDpiFn>(user, "AdjustWindowRectExForDpi");
     // Whether the process handles the scaling, however it came to (set here, or by the game's
-    // manifest or compatibility settings): then window mode is scaled by gl2d9.
+    // manifest or compatibility settings): then window mode is scaled by the wrapper.
     const auto isAware = Proc<SetAwareFn>(user, "IsProcessDPIAware");
     struct Done {
         SetAwareFn isAware;
         ~Done() { g_aware = isAware && isAware(); }
     } done{isAware};
-    if (!g_config.dpiAware) return;
-    // A window the game made before gl2d9 was loaded (a game that loads Glide itself, late,
-    // as many do) keeps the awareness it was made with: the process is left to Windows'
+    if (!wanted) return;
+    // A window the game made before the DLL was loaded (a game that loads it itself, late,
+    // as many Glide games do) keeps the awareness it was made with: the process is left to Windows'
     // scaling, all its windows alike.
     bool windows = false;
     EnumWindows(FindOwnWindow, reinterpret_cast<LPARAM>(&windows));
     if (windows) {
-        GL_LOG("dpiaware: the game has windows made before gl2d9 was loaded: left to Windows' scaling");
+        SHARED_LOG("dpiaware: the game has windows made before " SHARED_NAME " was loaded: left to Windows' scaling");
         return;
     }
     // Per monitor (Windows 10 1703 on): each monitor's own scaling; else the system's
@@ -78,17 +77,17 @@ void MakeDpiAware() {
     }
     const int dpi = SystemDpi();
     if (how)
-        GL_LOG("dpiaware: the process handles the display's scaling (%s; the system's %d DPI, %d%%)", how, dpi,
-               dpi * 100 / 96);
+        SHARED_LOG("dpiaware: the process handles the display's scaling (%s; the system's %d DPI, %d%%)", how, dpi,
+                   dpi * 100 / 96);
     else if (error == ERROR_ACCESS_DENIED)
-        GL_LOG(
+        SHARED_LOG(
             "dpiaware: the process's DPI awareness was set already (the game's manifest, or Windows' "
             "compatibility settings): left as it is");
-    else GL_LOG("dpiaware: not available (error %lu)", error);
+    else SHARED_LOG("dpiaware: not available (error %lu)", error);
 }
 
 UINT WindowDpi(HWND h) {
-    if (!g_aware) return 96;  // (then Windows scales the window, gl2d9 doesn't)
+    if (!g_aware) return 96;  // (then Windows scales the window, the wrapper doesn't)
     if (g_dpiForWindow && h) {
         const UINT dpi = g_dpiForWindow(h);
         if (dpi) return dpi;
@@ -102,4 +101,4 @@ void AdjustWindowRectForDpi(RECT* r, DWORD style, bool menu, DWORD exStyle, UINT
     AdjustWindowRectEx(r, style, menu, exStyle);
 }
 
-}  // namespace gl2d9
+}  // namespace shared

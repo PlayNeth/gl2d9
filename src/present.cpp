@@ -139,7 +139,7 @@ bool Unsynced(int interval) {
 
 }  // namespace
 
-int64_t RefreshPeriod() { return QpcFrequency() / DisplayHz(); }
+int64_t RefreshPeriod() { return QpcFreq() / DisplayHz(); }
 
 void FrontChanged() { ShowLater(QpcNow() + RefreshPeriod()); }
 
@@ -245,16 +245,16 @@ bool RenderSwap(int interval) {
 bool RenderCaughtUp(int64_t start) {
     if (!g_r.dev || !g_r.unsynced || !g_r.pacer.Waits()) return true;
     const int64_t now = QpcNow();
-    if (now - g_r.fencedAt < QpcFrequency() / 1000) return true;  // (each sends the GPU what is gathered)
+    if (now - g_r.fencedAt < QpcFreq() / 1000) return true;  // (each sends the GPU what is gathered)
     IDirect3DQuery9*& q = g_r.fences[g_r.fence];
     if (!q && FAILED(g_r.dev->CreateQuery(D3DQUERYTYPE_EVENT, &q))) {
         q = nullptr;
-        g_r.fencedAt = now + QpcFrequency();  // (not tried again for a second)
+        g_r.fencedAt = now + QpcFreq();  // (not tried again for a second)
         return true;
     }
     // The one sent two times ago: done, or an error (the device lost), or a tenth of a second.
     bool& sent = g_r.fenceSent[g_r.fence];
-    if (sent && q->GetData(nullptr, 0, D3DGETDATA_FLUSH) == S_FALSE && now - start < QpcFrequency() / 10) return false;
+    if (sent && q->GetData(nullptr, 0, D3DGETDATA_FLUSH) == S_FALSE && now - start < QpcFreq() / 10) return false;
     sent = SUCCEEDED(q->Issue(D3DISSUE_END));
     g_r.fence ^= 1;
     g_r.fencedAt = now;

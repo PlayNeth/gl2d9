@@ -7,12 +7,16 @@
 #endif
 #include <windows.h>
 
+#include "../shared/shared.h"
+
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
 
 namespace gl2d9 {
+
+using namespace shared;  // (the log, settings files, clock, ...: shared/shared.h)
 
 enum { kDisplaySwitch, kDisplayWindow, kDisplayBorderless };
 enum { kVSyncAuto, kVSyncOn, kVSyncOff };
@@ -37,7 +41,7 @@ struct Config {
     int overlayBias = 1;               // passes laid on drawn surfaces pulled forward N depth steps (shader.cpp)
     int fpsLimit = 0;                  // frames per second at most (0: off), paced at the buffer swap
     int cpus = 1;                      // processors the game runs on (0: all): one, as the games' PCs had
-    bool dpiAware = true;              // the process handles the display's scaling itself (dpi.cpp)
+    bool dpiAware = true;              // the process handles the display's scaling itself (shared/dpi.cpp)
     bool texLinear = false;            // point-filtered textures drawn bilinear (cut-outs keep theirs)
     int anisotropy = 0;                // anisotropic filtering on smoothly filtered textures (0, 2-16)
     int log = 0;                       // 0 off, 1 info, 2 trace (every call)
@@ -45,24 +49,9 @@ struct Config {
 };
 extern Config g_config;
 void LoadConfig(HMODULE self);  // (config.cpp)
-// dpi.cpp. MakeDpiAware: dpiaware=, once, as the DLL is loaded (after LogInit: logged).
-// WindowDpi: the scaling of the window's monitor, 96 where Windows scales the process.
-void MakeDpiAware();
-UINT WindowDpi(HWND h);
-void AdjustWindowRectForDpi(RECT* r, DWORD style, bool menu, DWORD exStyle, UINT dpi);
 // Where the shader cache goes: beside this DLL, or (that folder not writable) in
 // %LOCALAPPDATA%\gl2d9 under the game's name. Empty: nowhere.
 std::wstring ShaderCachePath();
-
-// (util.cpp) Running under Wine (ntdll's wine_get_version), asked once.
-bool OnWine();
-// Windows' own DLL of that name, loaded by its path in the system folder. Null: not there.
-HMODULE LoadSystemDll(const wchar_t* name);
-// A function of a module's (which may be null), null if it has none of that name.
-template <class Fn>
-Fn Proc(HMODULE m, const char* name) {
-    return m ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(m, name))) : nullptr;
-}
 
 // cpus.cpp. ApplyCpus: cpus=, the game's threads pinned (after LogInit: logged); whether they
 // are, and PinNewThread is to be called for each new one (DLL_THREAD_ATTACH).
@@ -71,11 +60,7 @@ void PinNewThread();
 void CpusGlideUsed();     // grSstWinOpen: the game uses Glide (cpus= stays when the DLL goes)
 void UndoCpusIfUnused();  // DLL unloaded, the process going on: cpus= undone if Glide went unused
 // pacing.cpp.
-int64_t QpcNow();  // QueryPerformanceCounter
-int64_t QpcFrequency();
-void SleepUntilQpc(int64_t target);    // until QpcNow reaches it
 DWORD DisplayHz();                     // the display's refresh rate
-void LimitFrame();                     // fpslimit=: waits out the rest of the frame's time (at the buffer swap)
 void LimitSwapInterval(int interval);  // vsync=auto: grBufferSwap(2 or more), frames that many refreshes apart
 // Vsync under the desktop compositor: Present doesn't wait, gl2d9 paces the frames.
 // CompositorPaced: whether it does (asks the compositor each time, logs a change; false with
@@ -84,13 +69,8 @@ void LimitSwapInterval(int interval);  // vsync=auto: grBufferSwap(2 or more), f
 bool CompositorPaced();
 void PaceSwap(int slots);
 
-// ---------------------------------------------------------------- logging (log.cpp, crashlog.cpp)
+// ---------------------------------------------------------------- logging (log.cpp, exitlog.cpp)
 void LogInit();
-void Log(int level, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
-extern int g_logLevel;  // read at every log and trace site: inline
-inline int LogLevel() { return g_logLevel; }
-void LogFlush(bool processExit);
-void CrashLoggerRemove();   // before the DLL is unloaded (FreeLibrary)
 void PatchExitImports();    // log=1: ExitProcess and TerminateProcess logged from the game's modules (again: new ones)
 void PutBackExitImports();  // before the DLL is unloaded (FreeLibrary): the import slots it patched given back
 

@@ -19,7 +19,7 @@ DWORD WINAPI ShowLate(void*) {
         while (const int64_t at = InterlockedCompareExchange64(&g_showAt, 0, 0)) {
             const int64_t left = at - QpcNow();
             if (left > 0) {
-                Sleep(DWORD(left * 1000 / QpcFrequency()) + 1);
+                Sleep(DWORD(left * 1000 / QpcFreq()) + 1);
                 continue;
             }
             Guard l;
@@ -47,7 +47,7 @@ void ShowLater(int64_t at) {
             g_wake ? CreateThread(nullptr, kThreadStack, ShowLate, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr)
                    : nullptr;
         if (t) {
-            // (It may share the game's one processor, cpus=1, with a game that never waits.)
+            // (Shown on time beside a game that never waits.)
             SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL);
             CloseHandle(t);
         } else {

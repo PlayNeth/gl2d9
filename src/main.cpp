@@ -13,7 +13,7 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void* reserved) {
         InitializeCriticalSection(&g_lock);
         LoadConfig(inst);
         LogInit();
-        MakeDpiAware();  // (before the game makes its first window, where Glide is loaded with it)
+        MakeDpiAware(g_config.dpiAware);  // (before the game makes its first window, where Glide is loaded with it)
         if (!ApplyCpus()) DisableThreadLibraryCalls(inst);  // (threads announced only for cpus=)
     }
     if (reason == DLL_THREAD_ATTACH) PinNewThread();

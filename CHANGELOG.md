@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+- **The log says which build it is of:** the DLL's size and CRC-32 beside its path.
+- **A game that runs out of stack leaves a line in the log.** There was too little stack left to
+  write the line with. It is now written with what is left, and on Windows Vista and later some
+  is kept back for it.
+- **A crash with the stack pointer off the stack** (after a return through a broken stack) has the
+  thread's own stack in the log, with the calls that led there.
+- **`cpus` leaves gl2d9's own thread on any processor** (the one that shows the front buffer): it
+  shared the game's one. With `log=2` the log names where each thread starts.
+- **`fpslimit` with several threads swapping** counts one frame at a time.
+- **Source:** the settings files, the log, the crash log, `cpus`, `dpiaware` and the clock were
+  the same code twice, here and in dd2d9, and had begun to differ. They are now one, in
+  `shared/`, the same in both repositories.
+
 ## 1.3.2
 - **Stipple rotate mode keeps its place after frame buffer writes.** Pixels written through the
   pixel pipeline turn the stipple register, as on the Voodoo: `grLfbWriteRegion` didn't turn it

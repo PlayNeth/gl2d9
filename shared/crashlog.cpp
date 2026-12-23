@@ -1,26 +1,20 @@
-// The log's crashes and exits (dd2d9's): which module faulted, with its registers and stack, and
-// who ended the process.
-#include "configint.h"
+// The log's crashes: which module faulted, with its registers and stack; and the stacks other
+// lines give (LogStack, LogCaller).
+#include "shared.h"
 
 #include <winternl.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 
-namespace gl2d9 {
+namespace shared {
 
 // The modules are taken from the loader's own list once per stack logged (TakeModules) and
 // looked up by address in it: a stack has up to a megabyte of values, and GetModuleHandleExW
 // for each took the loader lock each time. In the crash handler the loader lock is only tried:
 // a thread that crashed holding it (or another one holding it) would hang the handler; the
 // list is then read without it, as it is at that moment, each part only if it can be read.
-
-// NtCurrentTeb, out of line: inlined, the compiler's bounds check takes its read of fs:[0x18]
-// for one of address 0x18 and warns at every use.
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Warray-bounds"
-__attribute__((noinline)) static _TEB* CurrentTeb() { return NtCurrentTeb(); }
-#pragma GCC diagnostic pop
 
 namespace {
 
@@ -48,9 +42,11 @@ void FindLoaderLock() {
     if (!g_ldrLock || !g_ldrUnlock) g_ldrLock = nullptr, g_ldrUnlock = nullptr;
 }
 
+}  // namespace
+
 // Whether `n` bytes at `p` can be read, asked of the memory manager: without the loader lock
 // the list can change as it's read (another thread loading or unloading a DLL), and a fault
-// here would be gl2d9's own crash in place of the game's.
+// here would be the wrapper's own crash in place of the game's.
 bool Readable(const void* p, size_t n) {
     constexpr DWORD kRead = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
                             PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
@@ -82,6 +78,8 @@ const IMAGE_NT_HEADERS* NtHeaders(const BYTE* base, bool check) {
         return nullptr;
     return nt;
 }
+
+namespace {
 
 // `check`: the loader lock isn't held, each part read only if Readable.
 void AddModule(const BYTE* base, const UNICODE_STRING& path, bool check) {
@@ -225,14 +223,14 @@ const char* FromEsp(char* out, size_t size, const ULONG_PTR* p, ULONG_PTR esp) {
 }
 
 // The stack holding `sp`, [low, top): the thread's own by its limits when `sp` is in it, else
-// the committed region around `sp`. False when `sp` is in neither.
+// the memory region `sp` is in, if it can be read. False when `sp` is in neither.
 bool StackAround(const ULONG_PTR* sp, const ULONG_PTR*& low, const ULONG_PTR*& top) {
     const NT_TIB* tib = reinterpret_cast<const NT_TIB*>(CurrentTeb());
     low = static_cast<const ULONG_PTR*>(tib->StackLimit);
     top = static_cast<const ULONG_PTR*>(tib->StackBase);
     if (sp >= low && sp < top) return true;
     MEMORY_BASIC_INFORMATION mbi;
-    if (!VirtualQuery(sp, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
+    if (!Readable(sp, sizeof(*sp)) || !VirtualQuery(sp, &mbi, sizeof(mbi))) return false;
     low = static_cast<const ULONG_PTR*>(mbi.BaseAddress);
     top = reinterpret_cast<const ULONG_PTR*>(static_cast<const char*>(mbi.BaseAddress) + mbi.RegionSize);
     return true;
@@ -240,7 +238,7 @@ bool StackAround(const ULONG_PTR* sp, const ULONG_PTR*& low, const ULONG_PTR*& t
 
 // Logs the return addresses from `sp` up, innermost first: up to 24, those of `skip` left out,
 // and an address again right after itself (a loop's) only once. `amd`, when given, is set if
-// AMD's hook DLL is among them. Returns whether one of the game's or gl2d9's is.
+// AMD's hook DLL is among them. Returns whether one of the game's or the wrapper's own is.
 bool LogReturns(const ULONG_PTR* sp, const char* label, const StackModule* skip, bool* amd) {
     const ULONG_PTR* low;
     const ULONG_PTR* top;
@@ -280,7 +278,7 @@ void LogCrashStack(const EXCEPTION_RECORD* er, const CONTEXT* c, const ULONG_PTR
     const StackModule* exe = ModuleBased(GetModuleHandleW(nullptr));
     const StackModule* self = FindModule(reinterpret_cast<ULONG_PTR>(&LogCrashStack));
     // A crash in another module (a driver's) whose own calls filled that line before any of
-    // the game's or gl2d9's: what called into it, past them. The module is the faulting
+    // the game's or the wrapper's: what called into it, past them. The module is the faulting
     // address's, or for a jump to nowhere, the innermost one on the stack.
     const ULONG_PTR* low;
     const ULONG_PTR* top;
@@ -293,13 +291,16 @@ void LogCrashStack(const EXCEPTION_RECORD* er, const CONTEXT* c, const ULONG_PTR
         LogReturns(sp, label, crashed, &amd);
     }
     // The thread's whole stack by its own limits, not ESP's (after a return through a broken
-    // stack ESP is anywhere): the calls into the game and gl2d9 found on it, outermost first,
-    // each with its place from ESP. The live chain, then older leftovers, down to this handler's
+    // stack, as in Mega Man X5 with AMD's hook DLL, ESP is anywhere): the calls into the game and the wrapper found on
+    // it, outermost first, each with its place from ESP. The live chain, then older leftovers, down to this handler's
     // own frames (below `frames`: they change as they are read).
     const NT_TIB* tib = reinterpret_cast<const NT_TIB*>(CurrentTeb());
     const auto* base = static_cast<const ULONG_PTR*>(tib->StackBase);
     const auto* limit = static_cast<const ULONG_PTR*>(tib->StackLimit);
     Log(1, "  thread stack %p-%p", static_cast<const void*>(limit), static_cast<const void*>(base));
+    // (A crash with ESP off the thread's stack runs this handler there too: then nothing on the
+    // stack is the handler's, and none of it is left out.)
+    if (frames < limit || frames >= base) frames = limit - 1;
     char line[16 * 80];
     char where[24];
     size_t used = 0;
@@ -310,12 +311,12 @@ void LogCrashStack(const EXCEPTION_RECORD* er, const CONTEXT* c, const ULONG_PTR
         if (!m || (m != exe && m != self)) continue;
         if (!Append(line, sizeof(line), used, count, m, value, FromEsp(where, sizeof(where), p, c->Esp))) break;
         if (count == 16) {
-            Log(1, "  whole stack, the game's and gl2d9's, outermost first (%d): %s", ++lines, line);
+            Log(1, "  whole stack, the game's and " SHARED_NAME "'s, outermost first (%d): %s", ++lines, line);
             used = 0;
             count = 0;
         }
     }
-    if (count) Log(1, "  whole stack, the game's and gl2d9's, outermost first (%d): %s", ++lines, line);
+    if (count) Log(1, "  whole stack, the game's and " SHARED_NAME "'s, outermost first (%d): %s", ++lines, line);
     // The exception handler chain (FS:[0]), from the crash's own (those of this handler's frames,
     // below `frames`, left out). A record below ESP would be stale, its handler putting ESP back
     // where nothing lives any more.
@@ -342,21 +343,67 @@ void LogCrashStack(const EXCEPTION_RECORD* er, const CONTEXT* c, const ULONG_PTR
     if (amd)
         Log(1,
             "  AMD's hook DLL (amdihk32.dll, from Radeon Software) is in this crash: update the graphics "
-            "driver (a newer one fixed Mega Man X5's under dd2d9)");
+            "driver (a newer one fixed Mega Man X5's)");
 }
 
-// The game or a mod ending the process (log=1 and above): who, with which code. ExitProcess is
-// also told of by DllMain's detach (LogFlush); TerminateProcess of the process itself runs no
-// detach. Patched in the imports of the game's exe and of the DLLs in its folder.
-using ExitProcessFn = void(WINAPI*)(UINT);
-using TerminateProcessFn = BOOL(WINAPI*)(HANDLE, UINT);
-ExitProcessFn g_exitProcess;
-TerminateProcessFn g_terminateProcess;
+}  // namespace
+
+std::vector<HMODULE> LoadedModules() {
+    std::vector<HMODULE> all;
+    AcquireSRWLockExclusive(&g_modulesLock);
+    TakeModules(false);
+    all.reserve(size_t(g_moduleCount));
+    for (int i = 0; i < g_moduleCount; i++) all.push_back(reinterpret_cast<HMODULE>(g_modules[i].base));
+    ReleaseSRWLockExclusive(&g_modulesLock);
+    return all;
+}
+
+// The module whose image (past its headers) contains `addr`, or null.
+static HMODULE ModuleAt(const void* addr) {
+    if (reinterpret_cast<ULONG_PTR>(addr) < 0x10000) return nullptr;  // null and small values: no module
+    HMODULE m = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            static_cast<LPCWSTR>(addr), &m) ||
+        !m)
+        return nullptr;
+    const auto* base = reinterpret_cast<const uint8_t*>(m);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const ULONG_PTR off = static_cast<const uint8_t*>(addr) - base;
+    if (static_cast<const uint8_t*>(addr) < base || off < nt->OptionalHeader.SizeOfHeaders ||
+        off >= nt->OptionalHeader.SizeOfImage)
+        return nullptr;
+    return m;
+}
+
+// "module.dll+0x1234" for a code address, or the bare address outside any module.
+void DescribeAddress(const void* addr, char* out, size_t size) {
+    // No allocation (it runs in the crash handler, perhaps with the heap damaged).
+    if (HMODULE m = ModuleAt(addr)) {
+        char path[MAX_PATH];
+        const DWORD n = GetModuleFileNameA(m, path, MAX_PATH);
+        path[n < MAX_PATH ? n : MAX_PATH - 1] = 0;
+        const char* name = strrchr(path, '\\');
+        snprintf(out, size, "%s+0x%lx", name ? name + 1 : path,
+                 static_cast<unsigned long>(static_cast<const char*>(addr) - reinterpret_cast<const char*>(m)));
+    } else {
+        snprintf(out, size, "%p", addr);
+    }
+}
+
+// The return addresses on the stack from `from` up (LogReturns): the calls that led here.
+void LogStack(const void* from) {
+    if (!LogIsOpen()) return;
+    AcquireSRWLockExclusive(&g_modulesLock);
+    TakeModules(false);
+    LogReturns(static_cast<const ULONG_PTR*>(from), "stack (return addresses, innermost first)", nullptr, nullptr);
+    ReleaseSRWLockExclusive(&g_modulesLock);
+}
 
 // "<call> from module+0x1234", then the calls that led there (from `frame` up): the modules
 // taken once for both.
-void LogExit(const char* call, const void* from, const void* frame) {
-    if (!g_logFile) return;
+void LogCaller(const char* call, const void* from, const void* frame) {
+    if (!LogIsOpen()) return;
     AcquireSRWLockExclusive(&g_modulesLock);
     TakeModules(false);
     const StackModule* m = FindModule(reinterpret_cast<ULONG_PTR>(from));
@@ -368,110 +415,10 @@ void LogExit(const char* call, const void* from, const void* frame) {
     ReleaseSRWLockExclusive(&g_modulesLock);
 }
 
-void WINAPI HookExitProcess(UINT code) {
-    char call[32];
-    snprintf(call, sizeof(call), "ExitProcess(0x%x)", code);
-    LogExit(call, __builtin_return_address(0), __builtin_frame_address(0));
-    g_exitProcess(code);
-}
-
-BOOL WINAPI HookTerminateProcess(HANDLE process, UINT code) {
-    if (GetProcessId(process) == GetCurrentProcessId()) {
-        char call[48];
-        snprintf(call, sizeof(call), "TerminateProcess(this process, 0x%x)", code);
-        LogExit(call, __builtin_return_address(0), __builtin_frame_address(0));
-    }
-    return g_terminateProcess(process, code);
-}
-
-struct PatchedSlot {
-    void** slot;
-    void* real;
-    void* hook;
-};
-std::vector<PatchedSlot>* g_patched;  // (put back as gl2d9 is unloaded: PutBackExitImports)
-
-bool WriteSlot(void** slot, void* value) {
-    DWORD old;
-    // Executable too: some linkers put the import table in the code section.
-    if (!VirtualProtect(slot, sizeof *slot, PAGE_EXECUTE_READWRITE, &old)) return false;
-    InterlockedExchangePointer(slot, value);  // (one aligned store: a call meanwhile sees one or the other)
-    VirtualProtect(slot, sizeof *slot, old, &old);
-    return true;
-}
-
-// The import slots of `m` holding one of `n` real functions (kernel32's exports, as the loader
-// bound them) set to its hook. A slot holding something else (another DLL's hook, such as
-// dd2d9's) is left: its owner logs the call.
-void PatchImports(HMODULE m, void* const* real, void* const* hook, int n) {
-    const auto* base = reinterpret_cast<const BYTE*>(m);
-    const IMAGE_NT_HEADERS* nt = NtHeaders(base, true);
-    if (!nt) return;
-    const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (!dir.VirtualAddress || !dir.Size) return;
-    for (const auto* d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress);
-         Readable(d, sizeof *d) && d->Name; d++) {
-        for (auto* slot = reinterpret_cast<void**>(const_cast<BYTE*>(base) + d->FirstThunk);
-             Readable(slot, sizeof *slot) && *slot; slot++) {
-            for (int i = 0; i < n; i++) {
-                if (*slot != real[i] || !WriteSlot(slot, hook[i])) continue;
-                if (!g_patched) g_patched = new std::vector<PatchedSlot>;
-                g_patched->push_back({slot, real[i], hook[i]});
-                break;
-            }
-        }
-    }
-}
-
-}  // namespace
-
-// The exit hooks (log=1 and above) in the game's modules: its exe and the DLLs in its folder
-// (and below). Called as gl2d9 loads and as a board opens (the game's DLLs loaded since).
-void PatchExitImports() {
-    if (!g_logFile) return;
-    const HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
-    if (!k32) return;
-    if (!g_exitProcess) {
-        g_exitProcess = Proc<ExitProcessFn>(k32, "ExitProcess");
-        g_terminateProcess = Proc<TerminateProcessFn>(k32, "TerminateProcess");
-        if (!g_exitProcess || !g_terminateProcess) {
-            g_exitProcess = nullptr;
-            return;
-        }
-    }
-    HMODULE self = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&PatchExitImports), &self);
-    const std::wstring dir = DirOf(ModulePath(nullptr));
-    std::vector<HMODULE> game;
-    AcquireSRWLockExclusive(&g_modulesLock);
-    TakeModules(false);
-    for (int i = 0; i < g_moduleCount; i++) game.push_back(reinterpret_cast<HMODULE>(g_modules[i].base));
-    ReleaseSRWLockExclusive(&g_modulesLock);
-    for (HMODULE m : game) {
-        if (m == self) continue;
-        const std::wstring path = ModulePath(m);
-        if (path.size() < dir.size() || _wcsnicmp(path.c_str(), dir.c_str(), dir.size()) != 0) continue;
-        void* const real[] = {reinterpret_cast<void*>(g_exitProcess), reinterpret_cast<void*>(g_terminateProcess)};
-        void* const hook[] = {reinterpret_cast<void*>(HookExitProcess), reinterpret_cast<void*>(HookTerminateProcess)};
-        PatchImports(m, real, hook, 2);
-    }
-}
-
-// gl2d9 unloaded while the process goes on: the slots it patched given back their functions
-// (those still holding its hooks: a module unloaded since, or patched over, is left).
-void PutBackExitImports() {
-    if (!g_patched) return;
-    for (const PatchedSlot& p : *g_patched)
-        if (Readable(p.slot, sizeof *p.slot) && *p.slot == p.hook) WriteSlot(p.slot, p.real);
-    delete g_patched;
-    g_patched = nullptr;
-}
-
 // Logs crashes: which module faulted, the registers and the stack (LogCrashStack). Exceptions
 // are seen before any handler runs, so one that the program then handles is logged too; the
 // number logged is limited.
-static LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* ep) {
+__attribute__((noinline)) static LONG LogCrash(EXCEPTION_POINTERS* ep) {
     static LONG logged;
     const DWORD code = ep->ExceptionRecord->ExceptionCode;
     const char* what = nullptr;
@@ -486,20 +433,9 @@ static LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* ep) {
     // "critical error" and then show their error box), usually caught. Counted apart, so
     // a game that throws them routinely can't use up the crashes' log lines.
     case 0xE06D7363: what = "C++ exception"; break;
-    case EXCEPTION_STACK_OVERFLOW: {
-        // Little stack left: one fixed line, no formatting (a crash that logged nothing at all
-        // was NFS High Stakes' endless window-procedure loop). Once.
-        static LONG once;
-        if (g_logFile && InterlockedExchange(&once, 1) == 0) {
-            fputs("stack overflow - if the game crashed now, a call went round in a loop (a window procedure?)\n",
-                  g_logFile);
-            fflush(g_logFile);
-        }
-        return EXCEPTION_CONTINUE_SEARCH;
-    }
     default: return EXCEPTION_CONTINUE_SEARCH;  // not a crash
     }
-    if (!g_logFile) return EXCEPTION_CONTINUE_SEARCH;
+    if (!LogIsOpen()) return EXCEPTION_CONTINUE_SEARCH;
     // The same exception seen again (Wine calls the handlers once more for an unhandled one, as
     // its last chance): logged once.
     static const void* lastAt;
@@ -546,8 +482,26 @@ static LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* ep) {
 
 static PVOID g_crashHandler;  // CrashLogger's registration
 
+// The handler itself, with next to nothing on the stack: a stack overflow leaves a page or so,
+// and gets one fixed line, once (a crash that logged nothing at all was NFS High Stakes'
+// endless window-procedure loop).
+static LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* ep) {
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return LogCrash(ep);
+    static LONG once;
+    if (InterlockedExchange(&once, 1) == 0)
+        LogRaw("stack overflow - if the game crashed now, a call went round in a loop (a window procedure?)\n");
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 void CrashLoggerInstall() {
     FindLoaderLock();
+    // Stack kept back for the line about a stack overflow, on the thread that loads the DLL
+    // (the game's window procedures run there): writing it takes more than the page Windows
+    // keeps. (Not in 32-bit XP.)
+    if (auto keep = Proc<BOOL(WINAPI*)(ULONG*)>(GetModuleHandleW(L"kernel32.dll"), "SetThreadStackGuarantee")) {
+        ULONG bytes = 32 << 10;
+        keep(&bytes);
+    }
     g_crashHandler = AddVectoredExceptionHandler(0, CrashLogger);  // 0: after the handlers registered first
 }
 
@@ -556,4 +510,4 @@ void CrashLoggerRemove() {
     g_crashHandler = nullptr;
 }
 
-}  // namespace gl2d9
+}  // namespace shared
