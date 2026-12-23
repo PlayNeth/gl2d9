@@ -6,6 +6,7 @@
 #include "pixconv.h"
 #include "render.h"
 
+#include <iterator>
 #include <optional>
 
 namespace gl2d9 {
@@ -161,10 +162,15 @@ void DownloadLevel(GrChipID_t tmu, FxU32 startAddress, GrLOD_t thisLod, GrLOD_t 
 }
 
 namespace {
-unsigned Hash(const void* data, size_t n) {  // FNV-1a, never 0
-    unsigned h = 2166136261u;
-    for (size_t i = 0; i < n; i++) h = (h ^ static_cast<const FxU8*>(data)[i]) * 16777619u;
-    return h | 1;
+// MurmurHash3 (32-bit), a word at a time, never 0: games download a palette for every texture.
+unsigned Hash(const FxU32* words, size_t n) {
+    auto rotate = [](FxU32 v, int bits) { return v << bits | v >> (32 - bits); };
+    FxU32 h = 0;
+    for (size_t i = 0; i < n; i++)
+        h = rotate(h ^ rotate(words[i] * 0xCC9E2D51u, 15) * 0x1B873593u, 13) * 5 + 0xE6546B64u;
+    h = (h ^ h >> 16) * 0x85EBCA6Bu;
+    h = (h ^ h >> 13) * 0xC2B2AE35u;
+    return (h ^ h >> 16) | 1;
 }
 }  // namespace
 
@@ -174,7 +180,7 @@ unsigned Hash(const void* data, size_t n) {  // FNV-1a, never 0
 // Tournament does).
 void DownloadNcc(GrChipID_t tmu, int which, const GuNccTable* table) {
     if (tmu < 0 || tmu >= g_board.numTmu || !table || which < 0 || which > 1) return;
-    const unsigned hash = Hash(table->packed_data, sizeof(table->packed_data));
+    const unsigned hash = Hash(table->packed_data, std::size(table->packed_data));
     if (hash == g_board.nccHash[0][which] && memcmp(&g_board.ncc[0][which], table, sizeof(*table)) == 0) return;
     RenderTexturesChanged();
     g_lut.format = -1;
@@ -201,7 +207,7 @@ void DownloadPalette(GrChipID_t tmu, const FxU32* entries, int start, int end, b
     g_lut.format = -1;
     // Every TMU gets it (the TMUs' palettes are always the same): hashed once, copied.
     for (int i = start; i <= end; i++) g_board.palette[0][i] = entry(entries[i]);
-    g_board.paletteHash[0] = Hash(g_board.palette[0], sizeof(g_board.palette[0]));
+    g_board.paletteHash[0] = Hash(g_board.palette[0], std::size(g_board.palette[0]));
     for (int t = 1; t < g_board.numTmu; t++) {
         memcpy(g_board.palette[t], g_board.palette[0], sizeof(g_board.palette[0]));
         g_board.paletteHash[t] = g_board.paletteHash[0];
@@ -247,10 +253,8 @@ struct Ncc {
     }
 };
 
-}  // namespace
-
 // One texel of `format` as 0xAARRGGBB.
-static inline FxU32 Texel(int format, FxU32 v, const FxU32* pal, const Ncc* ncc) {
+inline FxU32 Texel(int format, FxU32 v, const FxU32* pal, const Ncc* ncc) {
     switch (format) {
     case GR_TEXFMT_RGB_332:
         return 0xFF000000u | Expand((v >> 5) & 7, 3) << 16 | Expand((v >> 2) & 7, 3) << 8 | Expand(v & 3, 2);
@@ -284,6 +288,8 @@ static inline FxU32 Texel(int format, FxU32 v, const FxU32* pal, const Ncc* ncc)
     default: return 0xFF000000u;
     }
 }
+
+}  // namespace
 
 bool DescribeTexture(GrChipID_t tmu, const TmuRegs& r, TexDesc* d) {
     const FxU32 tl = r.tLOD;
@@ -347,15 +353,15 @@ FxU32 DescLevelAddress(const TexDesc& d, int lod) {
 namespace {
 // The 256 colors an 8-bit texel (or a 16-bit one's low byte) stands for, as ARGB.
 void TexelTable(int format, const FxU32* pal, const Ncc* ncc, FxU32* lut) {
-    for (FxU32 v = 0; v < 256; v++) {
-        switch (format) {
-        case GR_TEXFMT_ARGB_8332: lut[v] = Texel(GR_TEXFMT_RGB_332, v, pal, ncc); break;
-        case GR_TEXFMT_AYIQ_8422: lut[v] = Texel(GR_TEXFMT_YIQ_422, v, pal, ncc); break;
-        case GR_TEXFMT_AP_88: lut[v] = Texel(GR_TEXFMT_P_8, v, pal, ncc); break;
-        case GR_TEXFMT_ALPHA_INTENSITY_88: lut[v] = Texel(GR_TEXFMT_INTENSITY_8, v, pal, ncc); break;
-        default: lut[v] = Texel(format, v, pal, ncc); break;
-        }
+    // (A 16-bit format's low byte is the texel of an 8-bit one.)
+    switch (format) {
+    case GR_TEXFMT_ARGB_8332: format = GR_TEXFMT_RGB_332; break;
+    case GR_TEXFMT_AYIQ_8422: format = GR_TEXFMT_YIQ_422; break;
+    case GR_TEXFMT_AP_88: format = GR_TEXFMT_P_8; break;
+    case GR_TEXFMT_ALPHA_INTENSITY_88: format = GR_TEXFMT_INTENSITY_8; break;
+    default: break;
     }
+    for (FxU32 v = 0; v < 256; v++) lut[v] = Texel(format, v, pal, ncc);
 }
 
 // The table a texture of a table format is decoded through, from the cache where it can be.

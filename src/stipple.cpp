@@ -13,7 +13,7 @@ void UploadStippleRows() {
     IDirect3DDevice9* d = g_r.dev;
     const size_t rows = g_r.stipRows.size() / 4;
     const int h = int((rows + 2047) / 2048);
-    if (g_r.stipTex && g_r.stipTexH < h) g_r.stipTex->Release(), g_r.stipTex = nullptr;
+    if (g_r.stipTexH < h) Release(g_r.stipTex);
     if (!g_r.stipTex) {
         const int th = std::max(h, 16);
         if (FAILED(d->CreateTexture(2048, th, 1, D3DUSAGE_DYNAMIC, D3DFMT_A32B32G32R32F, D3DPOOL_DEFAULT, &g_r.stipTex,
@@ -31,7 +31,7 @@ void UploadStippleRows() {
     }
     g_r.stipTex->UnlockRect(0);
     BindStage(4, g_r.stipTex);
-    PointSampler(4);
+    PlainSampler(4);
     const float k[4] = {float(g_board.screenH - 1), (g_r.batchRegs.fbzMode & SST_YORIGIN) ? 1.0f : 0.0f, 1.0f / 2048.0f,
                         1.0f / float(g_r.stipTexH)};
     Constants(kPsStippleRows, k, 1);
@@ -65,7 +65,13 @@ float Snap16(float v) {  // the FIFO's float to 12.4 fixed point (MAME's float_t
     return float(int(InRange(v) * 16.0f)) * (1.0f / 16.0f);
 }
 
-}  // namespace
+// The register written since it was last looked at: its position starts over.
+void FollowRegister(const Regs& r) {
+    if (g_r.stipWrites == g_board.stippleWrites && g_r.stipPattern == r.stipple) return;
+    g_r.stipWrites = g_board.stippleWrites;
+    g_r.stipPattern = r.stipple;
+    g_r.stipCount = 0;
+}
 
 // The rows of a triangle (three vertices) into stipRows; first: its first entry and scanline.
 // One empty row above and below the Voodoo's: Direct3D's rows of the triangle may reach one
@@ -117,13 +123,30 @@ void StippleRows(const RVtx* t, const Regs& r, float* firstEntry, float* firstSc
     }
 }
 
-// Pixels the pipeline wrote through the frame buffer: the register turns for them too (the
-// pattern isn't applied to them: no game is known to stipple frame buffer writes, and current
-// MAME warns of it as unexpected).
-void RenderStippleAdvance(unsigned pixels) {
-    const Regs& r = St().r;
+}  // namespace
+
+// Rotate mode's part of a batch's triangles (v, n vertices; out, the batch's): their rows, from
+// where the register is, and in st0.w and st1.w of each triangle's vertices its first entry
+// and scanline.
+void StippleTriangles(const RVtx* v, int n, const Regs& r, DVtx* out) {
     if ((r.fbzMode & (SST_ENSTIPPLE | SST_ENSTIPPLEPATTERN)) != SST_ENSTIPPLE) return;
-    g_r.stipCount = (g_r.stipCount + pixels) & 31u;
+    FollowRegister(r);
+    for (int i = 0; i + 3 <= n; i += 3) {
+        float first, scan;
+        StippleRows(v + i, r, &first, &scan);
+        for (int j = 0; j < 3; j++) out[i + j].st0[3] = first, out[i + j].st1[3] = scan;
+    }
+}
+
+// Pixels the pipeline wrote through the frame buffer (of n, those in mask; null: all): the
+// register turns for them too (the pattern isn't applied to them: no game is known to stipple
+// frame buffer writes, and current MAME warns of it as unexpected).
+void StippleAdvance(const Regs& r, const FxU8* mask, size_t n) {
+    if ((r.fbzMode & (SST_ENSTIPPLE | SST_ENSTIPPLEPATTERN)) != SST_ENSTIPPLE) return;
+    FollowRegister(r);
+    size_t written = mask ? 0 : n;
+    for (size_t i = 0; mask && i < n; i++) written += mask[i];
+    g_r.stipCount = (g_r.stipCount + FxU32(written)) & 31u;
 }
 
 }  // namespace gl2d9

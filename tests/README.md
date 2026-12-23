@@ -42,10 +42,17 @@ Glide 3 (`glide3x.dll`):
 | `feat3` | pattern stipple; a mirrored texture; `PREFOG_COLOR` blending | red stripes swapping every two rows; a triangle wave; dark green (dark blue is wrong) |
 | `lfbwide` | frame buffer writes at 1600x1200, wider than the Voodoo's 1024-pixel rows (NFS Porsche Unleashed's loading screens) | prints reds `1 17 29`; a smooth red ramp over the whole width |
 | `stiprot` | stipple rotate mode against a model of the Voodoo's rasterizer, clip window, both origins | prints a handful differing (edge pixels Direct3D misses), not thousands, twice |
+| `stiplfb` | stipple rotate mode after pixels written through the pipeline (`grLfbWriteRegion`, and a lock right after `grStipplePattern`): the register turned for each of them | prints `0 of 32 wrong` three times |
+| `front` | triangles, a clear and 200 one-pixel frame buffer writes straight to the front buffer, no swap after them | prints `shown` four times, the writes `at once` |
+| `swap0` | `grBufferSwap(0)`: the game isn't held to the display's refresh, and the last frame swapped is the one shown; also with dd2d9's `dfshim.dll` as `d3d9.dll` (`DFSHIM=fifo`, `d3d9=game`) | prints `more than the display's` and `8 of 8` |
 | `reopen` | reopening on the game's window after another subclass took it (NFS High Stakes with dd2d9), at 1600x1200 | prints `open 1600` and `done`, a green triangle |
 | `alphatest` | the alpha test on the 8-bit combined alpha: a constant alpha against itself; iterated alphas with a fraction (dropped, as the Voodoo does); frame buffer writes through the pipeline | prints `0 of 256 wrong` six times and `not drawn` four times |
 | `pal6666` | an 8-bit palette texture with a 6666 palette (`GR_TEXTABLE_PALETTE_6666_EXT`, offered as `PALETTE6666`): the palette's alpha blended and alpha tested | prints `PALETTE6666 offered` and `read 800f 001f`; a dark purple square, the right one not drawn |
 | `lfblock` | frame buffer locks held while other things happen: a read lock taken during an 8888 write lock; a pixel written, `grLfbReadRegion`, then a triangle drawn over it before the unlock | prints `001f` and `07e0`; a blue square, a green triangle |
+
+`tools/san_pixels.sh` builds `pixels.cpp` natively, under AddressSanitizer and
+UndefinedBehaviorSanitizer: the pixel conversions against plain ones, a pixel at a time,
+and the pacing of swaps that don't wait against a display that makes them.
 
 The 3dfx SDK's own test programs (`glide2x/cvg/glide/tests`, `glide3x/cvg/glide3/tests` in the
 Glide tree) are the rest of the regression set.

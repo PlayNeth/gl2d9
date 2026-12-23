@@ -20,11 +20,9 @@ CompileFn Compiler() {
         static const wchar_t* kNames[] = {L"d3dcompiler_47.dll", L"d3dcompiler_46.dll", L"d3dcompiler_43.dll",
                                           L"d3dcompiler_42.dll"};
         for (const wchar_t* n : kNames) {
-            if (HMODULE m = LoadLibraryW(n)) {
-                if (auto f = reinterpret_cast<CompileFn>(reinterpret_cast<void*>(GetProcAddress(m, "D3DCompile")))) {
-                    GL_LOG("shaders: compiled with %ls", n);
-                    return f;
-                }
+            if (auto f = Proc<CompileFn>(LoadLibraryW(n), "D3DCompile")) {
+                GL_LOG("shaders: compiled with %ls", n);
+                return f;
             }
         }
         GL_LOG("shaders: no d3dcompiler found: nothing can be drawn");
@@ -211,9 +209,6 @@ void SaveToDisk(uint64_t hash, const void* code, uint32_t bytes, const ShaderKey
     CloseHandle(h);
 }
 
-}  // namespace
-
-namespace {
 // Bytecode for HLSL source: from the disk cache, or compiled (and added to it, with the key it
 // was generated for, if any). Errors logged.
 bool Bytecode(const std::string& src, UINT flags, std::vector<DWORD>* out, const ShaderKey* key,

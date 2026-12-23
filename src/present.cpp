@@ -86,13 +86,69 @@ IDirect3DSurface9* PresentTarget(const SIZE& size) {
     return bb;
 }
 
+// The frame to show: the front buffer, or with voodoolook, dithered to 16 bits (into look).
+IDirect3DTexture9* Dithered() {
+    if (!g_r.ditherPs || !MakeTexture(&g_r.look, g_r.w, g_r.h, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT))
+        return g_r.color[0];
+    IDirect3DSurface9* ls = nullptr;
+    if (FAILED(g_r.look->GetSurfaceLevel(0, &ls))) return g_r.color[0];
+    UseTarget(ls);
+    UseDepth(nullptr);
+    UseViewport(D3DVIEWPORT9{0, 0, DWORD(g_r.w), DWORD(g_r.h), 0.0f, 1.0f});
+    SetPassState();
+    UseShader(g_r.ditherPs);
+    const float k[4] = {1.0f / float(g_r.scale), 0, 0, 0};
+    Constants(0, k, 1);
+    BindStage(0, g_r.color[0]);
+    PlainSampler(0);
+    DrawQuad(RECT{0, 0, g_r.w, g_r.h}, 0.0f);
+    ls->Release();
+    return g_r.look;
+}
+
+// vsync=auto: a swap interval of 0 presents at once, as the Voodoo swapped without waiting
+// for the display (Unreal with UseVSync=False, benchmarks); 1 and more wait. Present's own
+// wait is a device setting, so the device is Reset to the other kind, after 8 swaps in a row
+// asking for it (a game switching for one frame, a loading screen's, doesn't Reset back and
+// forth). Reset after presenting: it keeps the front buffer, the frame just shown, and the
+// next frame is drawn anew (before it, the frame the game had just drawn was lost: black).
+// A refused Reset is tried again at the next swap. Under the compositor Present never
+// waits: CoreSwap's pacing honours 0 itself.
+void FollowInterval(int interval) {
+    const bool immediate = g_config.vsync == kVSyncAuto && interval == 0;
+    if (immediate == g_r.swapImmediate || g_r.compositor || g_r.defaultInterval) {
+        g_r.swapOther = 0;
+        return;
+    }
+    if (++g_r.swapOther < 8 || GetCurrentThreadId() != g_r.devThread) return;
+    g_r.swapImmediate = immediate;
+    if (!ResetDevice("swap interval")) {
+        g_r.swapImmediate = !immediate;  // (still the device's kind)
+        return;
+    }
+    g_r.swapOther = 0;
+    GL_LOG("vsync: the game swaps %s (grBufferSwap(%d))", immediate ? "at once" : "on the display's refresh", interval);
+}
+
+// Presents are asked not to wait for the display (Params) where the display may have them wait all
+// the same: Direct3D 9 on Vulkan, under Wine. Windows' own never does, and is left alone.
+bool Unsynced(int interval) {
+    return OnWine() && !g_r.compositor && !g_r.defaultInterval &&
+           (g_config.vsync == kVSyncOff || (g_r.swapImmediate && interval == 0));
+}
+
 }  // namespace
+
+int64_t RefreshPeriod() { return QpcFrequency() / DisplayHz(); }
+
+void FrontChanged() { ShowLater(QpcNow() + RefreshPeriod()); }
 
 // The front buffer into the window, the back buffer its client area's size and presented
 // whole (see Renderer::bbW). The window resized: the device Reset to its new size, on the
 // thread that made it (from another, such as the window's own repainting, the picture is
 // stretched to it until the game's next frame).
 bool Present() {
+    ShownNow();  // (or not at all)
     IDirect3DDevice9* d = g_r.dev;
     HWND hwnd = g_r.hwnd;
     RECT client = {};
@@ -109,25 +165,7 @@ bool Present() {
     const bool own = g_r.deviceWindow == hwnd || g_r.chainRefused;
     const UINT cw = own ? std::min<UINT>(g_r.bbW, g_r.deviceWindow == hwnd ? g_r.bbW : UINT(want.cx)) : UINT(want.cx);
     const UINT ch = own ? std::min<UINT>(g_r.bbH, g_r.deviceWindow == hwnd ? g_r.bbH : UINT(want.cy)) : UINT(want.cy);
-    // voodoolook: the frame dithered to 16 bits first (into look), shown from there.
-    IDirect3DTexture9* frame = g_r.color[0];
-    if (g_r.ditherPs && MakeTexture(&g_r.look, g_r.w, g_r.h, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT)) {
-        IDirect3DSurface9* ls = nullptr;
-        if (SUCCEEDED(g_r.look->GetSurfaceLevel(0, &ls))) {
-            UseTarget(ls);
-            UseDepth(nullptr);
-            UseViewport(D3DVIEWPORT9{0, 0, DWORD(g_r.w), DWORD(g_r.h), 0.0f, 1.0f});
-            SetPassState();
-            UseShader(g_r.ditherPs);
-            const float k[4] = {1.0f / float(g_r.scale), 0, 0, 0};
-            Constants(0, k, 1);
-            BindStage(0, g_r.color[0]);
-            PointSampler(0);
-            DrawQuad(RECT{0, 0, g_r.w, g_r.h}, 0.0f);
-            ls->Release();
-            frame = g_r.look;
-        }
-    }
+    IDirect3DTexture9* const frame = Dithered();
     IDirect3DSurface9* bb = PresentTarget(want);
     if (!bb) return false;
     UseTarget(bb);
@@ -151,20 +189,25 @@ bool Present() {
         Constants(1, sz, 1);
     }
     BindStage(0, frame);
-    SamplerState(0, D3DSAMP_MINFILTER, linear ? D3DTEXF_LINEAR : D3DTEXF_POINT);
-    SamplerState(0, D3DSAMP_MAGFILTER, linear ? D3DTEXF_LINEAR : D3DTEXF_POINT);
-    SamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-    SamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-    SamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    PlainSampler(0, linear ? D3DTEXF_LINEAR : D3DTEXF_POINT);
     DrawQuad(dst, 0.0f);
     BindStage(0, nullptr);
     bb->Release();
-    const RECT part = {0, 0, LONG(cw), LONG(ch)};
     EndDraw();
+    const int64_t from = QpcNow();
     const HRESULT hr = g_r.chain                  ? g_r.chain->Present(nullptr, nullptr, nullptr, nullptr, 0)
                        : g_r.deviceWindow == hwnd ? d->Present(nullptr, nullptr, nullptr, nullptr)
-                                                  : d->Present(&part, nullptr, hwnd, nullptr);
+                                                  : d->Present(&whole, nullptr, hwnd, nullptr);
     g_r.batchState = false;  // (the targets changed)
+    g_r.presentedAt = QpcNow();
+    if (g_r.unsynced && SUCCEEDED(hr) && g_r.pacer.Presented(from, g_r.presentedAt, RefreshPeriod())) {
+        static bool logged;
+        if (!logged)
+            GL_LOG(
+                "vsync: presents wait for the refresh though asked not to: one frame a refresh shown, the game not "
+                "held");
+        logged = true;
+    }
     if (hr == D3DERR_DEVICEREMOVED || hr == D3DERR_DEVICEHUNG || hr == D3DERR_DRIVERINTERNALERROR) {
         GL_LOG("device: Present: 0x%08lx: made anew", static_cast<unsigned long>(hr));
         g_r.remake = true;
@@ -181,29 +224,15 @@ bool RenderSwap(int interval) {
     std::swap(g_r.color[0], g_r.color[1]);
     std::swap(g_r.colorSurf[0], g_r.colorSurf[1]);
     g_r.batchState = false;
-    const bool shown = Present();
-    g_r.frame++;
-    // vsync=auto: a swap interval of 0 presents at once, as the Voodoo swapped without waiting
-    // for the display (Unreal with UseVSync=False, benchmarks); 1 and more wait. Present's own
-    // wait is a device setting, so the device is Reset to the other kind, after 8 swaps in a row
-    // asking for it (a game switching for one frame, a loading screen's, doesn't Reset back and
-    // forth). Reset after presenting: it keeps the front buffer, the frame just shown, and the
-    // next frame is drawn anew (before it, the frame the game had just drawn was lost: black).
-    // A refused Reset is tried again at the next swap. Under the compositor Present never
-    // waits: CoreSwap's pacing honours 0 itself.
-    const bool immediate = g_config.vsync == kVSyncAuto && interval == 0;
-    if (immediate == g_r.swapImmediate || g_r.compositor || g_r.defaultInterval) {
-        g_r.swapOther = 0;
-    } else if (++g_r.swapOther >= 8 && GetCurrentThreadId() == g_r.devThread) {
-        g_r.swapImmediate = immediate;
-        if (ResetDevice("swap interval")) {
-            g_r.swapOther = 0;
-            GL_LOG("vsync: the game swaps %s (grBufferSwap(%d))", immediate ? "at once" : "on the display's refresh",
-                   interval);
-        } else {
-            g_r.swapImmediate = !immediate;  // (still the device's kind)
-        }
+    if (Unsynced(interval) != g_r.unsynced) {
+        g_r.unsynced = !g_r.unsynced;
+        g_r.pacer.Reset();
     }
+    bool shown = true;
+    if (!g_r.unsynced || g_r.pacer.Due(QpcNow())) shown = Present();
+    else ShowLater(g_r.pacer.DueAt() + RefreshPeriod() / 2);  // (unless another frame is by then)
+    g_r.frame++;
+    FollowInterval(interval);
     // Textures not used for a while go (the texture memory still holds them).
     if ((g_r.frame & 15) == 0) TrimTextures(300, kTextureBudget);
     // Once a minute or so: what the texture cache holds (for logs from games).
@@ -211,6 +240,25 @@ bool RenderSwap(int interval) {
         GL_LOG("frame %u: %u textures, %u MB, %u spare", g_r.frame, unsigned(g_r.textures.size()),
                unsigned(g_r.textureBytes >> 20), unsigned(g_r.spares.size()));
     return shown;
+}
+
+bool RenderCaughtUp(int64_t start) {
+    if (!g_r.dev || !g_r.unsynced || !g_r.pacer.Waits()) return true;
+    const int64_t now = QpcNow();
+    if (now - g_r.fencedAt < QpcFrequency() / 1000) return true;  // (each sends the GPU what is gathered)
+    IDirect3DQuery9*& q = g_r.fences[g_r.fence];
+    if (!q && FAILED(g_r.dev->CreateQuery(D3DQUERYTYPE_EVENT, &q))) {
+        q = nullptr;
+        g_r.fencedAt = now + QpcFrequency();  // (not tried again for a second)
+        return true;
+    }
+    // The one sent two times ago: done, or an error (the device lost), or a tenth of a second.
+    bool& sent = g_r.fenceSent[g_r.fence];
+    if (sent && q->GetData(nullptr, 0, D3DGETDATA_FLUSH) == S_FALSE && now - start < QpcFrequency() / 10) return false;
+    sent = SUCCEEDED(q->Issue(D3DISSUE_END));
+    g_r.fence ^= 1;
+    g_r.fencedAt = now;
+    return true;
 }
 
 void RenderRefresh() {

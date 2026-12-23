@@ -1,0 +1,4 @@
+swapped red: shown
+triangle: shown
+clear: shown
+writes: shown, at once

@@ -2,6 +2,10 @@
 #include "common.h"
 #include "window.h"
 
+namespace gl2d9 {
+CRITICAL_SECTION g_lock;
+}  // namespace gl2d9
+
 using namespace gl2d9;
 
 extern "C" BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, void* reserved) {

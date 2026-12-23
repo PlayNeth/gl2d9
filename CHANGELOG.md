@@ -1,6 +1,35 @@
 # Changelog
 
-## Unreleased
+## 1.3.2
+- **Stipple rotate mode keeps its place after frame buffer writes.** Pixels written through the
+  pixel pipeline turn the stipple register, as on the Voodoo: `grLfbWriteRegion` didn't turn it
+  at all, and a lock's writes were forgotten when the pattern had just been set. What was drawn
+  next had its pattern shifted (`tests/glide3/stiplfb.c`).
+- **Triangles that reach extremely far off the screen** (past two billion pixels) are no
+  longer dropped where they are blended in the shader or drawn with compare-to-bias.
+- **`grBufferSwap(0)` no longer runs at the refresh rate under Wine where the display has
+  presents wait all the same** (DXVK on X11 without an immediate mode; Wine's own Direct3D 9 in
+  the test here). Presents asked not to wait then queued one a refresh, and the game waited with
+  them. gl2d9 notices, and from there on presents only the frames there is room for, one a
+  refresh and always the newest, on a schedule each wait felt corrects (`src/swappacer.h`, as
+  dd2d9's); the game goes on at once, at most a few milliseconds ahead of the GPU. Also with
+  `vsync=off`. Test `swap0`: 55 frames a second before, 720 now. Windows' own Direct3D 9
+  doesn't wait there, and is left as it was.
+- **What is drawn straight into the front buffer is shown.** Triangles, points, lines and clears
+  after `grRenderBuffer(GR_BUFFER_FRONTBUFFER)` were seen only with the next swap; a Voodoo's
+  display showed them as they were drawn. They are now shown within a refresh or so, by a thread
+  that starts the first time it is needed (`src/lateshow.cpp`).
+- **Many small frame buffer writes to the front buffer don't each wait for the display.** The
+  first is shown at once, those within a refresh of it together: 200 writes of a pixel took 3.5
+  seconds, now 0.2 (test `front`).
+- **Faster frame buffer reads and writes.** Every format is converted a row at a time with SSE2:
+  `grLfbWriteRegion` of a whole 640x480 frame takes about 0.4 ms where it took 3, and a write
+  lock of the 1555 and 8888 formats about half of what it took. Reading again with nothing
+  drawn in between no longer copies the whole frame: a pixel read then costs next to nothing.
+  A palette download is hashed three times as fast.
+- **Source:** `util.cpp` is split into the configuration, the log, the crash log and the frame
+  pacing; the longest drawing functions are split into named steps. `tools/san_pixels.sh` checks
+  the pixel conversions natively, under AddressSanitizer and UndefinedBehaviorSanitizer.
 - **Build:** the README says what releases are built with (llvm-mingw's Clang, `msvcrt`
   variant; GCC still builds it). New `ubsan` and `asan` options build the DLLs with
   UndefinedBehaviorSanitizer and AddressSanitizer, for testing. `tools/runtests.sh` copies

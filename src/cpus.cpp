@@ -77,8 +77,8 @@ bool HelperThread(const void* start) {
 // The thread on the game's processors, unless it is a helper's.
 void PinThread(HANDLE thread, DWORD id) {
     using NtQueryInformationThreadFn = LONG(NTAPI*)(HANDLE, int infoClass, void* info, ULONG size, ULONG* returned);
-    static const auto query = reinterpret_cast<NtQueryInformationThreadFn>(
-        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread")));
+    static const auto query =
+        Proc<NtQueryInformationThreadFn>(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationThread");
     void* start = nullptr;  // ThreadQuerySetWin32StartAddress (unknown: pinned)
     const bool known = query && query(thread, 9, &start, sizeof(start), nullptr) >= 0 && start;
     const bool helper = known && HelperThread(start);

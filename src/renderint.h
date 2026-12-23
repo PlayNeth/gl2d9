@@ -2,6 +2,7 @@
 // rendertex.cpp (textures), renderstate.cpp (device state), draw.cpp, stipple.cpp,
 // present.cpp, renderlfb.cpp (the linear frame buffer).
 #pragma once
+#include "swappacer.h"
 #include "render.h"
 
 #include <d3d9.h>
@@ -68,15 +69,24 @@ struct Renderer {
     HWND deviceWindow = nullptr;   // what the device is made on: the game's window, or helper
     HWND helper = nullptr;         // a window of gl2d9's (WindowMakeHelper), where one was needed
     bool defaultInterval = false;  // (a fallback: D3DPRESENT_INTERVAL_DEFAULT)
-    // Present at once, gl2d9 pacing (CompositorPaced, util.cpp): asked again where a device, a
+    // Present at once, gl2d9 pacing (CompositorPaced, pacing.cpp): asked again where a device, a
     // Reset or a swap chain is made, and what Params gives them.
     bool compositor = false;
     // vsync=auto and grBufferSwap(0): presented at once, as the Voodoo swapped without waiting
     // (RenderSwap; Params). Changed after a few swaps of the other kind (a Reset).
     bool swapImmediate = false;
     unsigned swapOther = 0;  // consecutive swaps asking for the other kind
-    bool ex = false;         // a Direct3D 9Ex device (where Windows refused a 9 one)
-    DWORD anisoLimit = 0;    // anisotropy= within what the GPU can (0: not known yet; 1: none)
+    // Presents asked not to wait for the display that may all the same (Unsynced), and which
+    // frames are shown then; the last present (QpcNow); how far the GPU is behind (RenderCaughtUp).
+    bool unsynced = false;
+    SwapPacer pacer;
+    int64_t presentedAt = 0;
+    IDirect3DQuery9* fences[2] = {};
+    bool fenceSent[2] = {};
+    int fence = 0;
+    int64_t fencedAt = 0;
+    bool ex = false;       // a Direct3D 9Ex device (where Windows refused a 9 one)
+    DWORD anisoLimit = 0;  // anisotropy= within what the GPU can (0: not known yet; 1: none)
     // What is presented: a back buffer the size of the game window's client area, shown whole
     // in it, as capture and overlay tools (OBS, Steam, RTSS) expect of a windowed Direct3D 9
     // game: they hook Present and read or draw on the render target, the window swap chain
@@ -166,6 +176,13 @@ extern Renderer g_r;
 // Something drew into the targets (or they were made again): the reads kept are stale.
 inline void Dirty() { g_r.gen = g_r.gen + 1 ? g_r.gen + 1 : 1; }
 
+// A Direct3D object let go of, where there is one.
+template <class T>
+void Release(T*& object) {
+    if (object) object->Release();
+    object = nullptr;
+}
+
 inline DWORD FloatBits(float f) {  // a float render or sampler state
     DWORD d;
     memcpy(&d, &f, sizeof(d));
@@ -219,7 +236,7 @@ void UseScissor(const RECT& rc);
 void UseFvf(DWORD fvf);
 void BeginDraw();
 void EndDraw();
-void PointSampler(int stage);
+void PlainSampler(int stage, D3DTEXTUREFILTERTYPE filter = D3DTEXF_POINT);
 void SetPassState();
 RECT ClipRect(const Regs& r);
 void ApplyTargets(const Regs& r);
@@ -233,7 +250,13 @@ extern const char* kSharpPs;
 extern const char* kDitherPs;
 void DrawQuad(const RECT& rc, float z, float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1);
 void UploadStippleRows();
-void StippleRows(const RVtx* t, const Regs& r, float* firstEntry, float* firstScan);
+void StippleTriangles(const RVtx* v, int n, const Regs& r, DVtx* out);
+void StippleAdvance(const Regs& r, const FxU8* mask, size_t n);
+int64_t RefreshPeriod();  // the display's, in QpcNow's units
 bool Present();
+void FrontChanged();  // the front buffer was drawn into: shown within a refresh or so
+// lateshow.cpp: the front buffer shown at `at` (QpcNow's), unless something is presented before.
+void ShowLater(int64_t at);
+void ShownNow();  // (Present)
 
 }  // namespace gl2d9

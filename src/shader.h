@@ -39,7 +39,7 @@ bool TmuActive(FxU32 textureMode);
 bool BlendInShader(const Regs& r);
 // HLSL doing it: the alpha test and blending of alphaMode on c, a and prefog against dstExpr's
 // pixel (the alpha test's reference in target.y, kPsTarget). DstExpr gives alpha 1 where there
-// is no alpha buffer (DstExpr).
+// is no alpha buffer.
 std::string DstExpr(const char* sample, bool alphaBuffer);
 std::string BlendCode(FxU32 alphaMode, const char* dstExpr);
 // The alpha test alone (alphaMode's function), on alpha8, an expression of the 8-bit alpha

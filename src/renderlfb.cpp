@@ -5,16 +5,12 @@
 #include <algorithm>
 #include <string>
 
+#include "pixconv.h"
 #include "shader.h"
 
 namespace gl2d9 {
 
-// ---------------------------------------------------------------- the linear frame buffer
-
 namespace {
-
-// Glide's 16-bit depth value from a depth as drawn (ClearDepth): Z or W, the same.
-FxU16 GlideDepth(float z) { return FxU16(std::clamp(z * 65536.0f, 0.0f, 65535.0f)); }
 
 // A plain color write: alpha carries "written".
 const char* kCopyPs =
@@ -63,19 +59,17 @@ IDirect3DPixelShader9* LfbShader(uint64_t key) {
 
 }  // namespace
 
-bool RenderReadBuffer(int buffer, std::vector<FxU32>* out) {
-    if (!RenderReady()) return false;
+const FxU32* RenderReadBuffer(int buffer) {
+    if (!RenderReady()) return nullptr;
     RenderFlush();
-    if (!DeviceUsable()) return false;
+    if (!DeviceUsable()) return nullptr;
     const int W = g_board.screenW, H = g_board.screenH, s = g_r.scale;
     IDirect3DDevice9* d = g_r.dev;
     IDirect3DSurface9* rt = Target(buffer);
-    if (!rt) return false;
+    if (!rt) return nullptr;
+    if (g_r.readGen == g_r.gen && g_r.readSurf == rt && g_r.readCache.size() == size_t(W) * H)
+        return g_r.readCache.data();
     EndDraw();
-    if (g_r.readGen == g_r.gen && g_r.readSurf == rt && g_r.readCache.size() == size_t(W) * H) {
-        *out = g_r.readCache;
-        return true;
-    }
     // Scaled: shrunk to the game's size on the GPU (point: each pixel's middle sample), so the
     // copy back is the game's size, not scale^2 times it.
     IDirect3DSurface9* src = rt;
@@ -97,65 +91,63 @@ bool RenderReadBuffer(int buffer, std::vector<FxU32>* out) {
         if (!g_r.readback && FAILED(d->CreateOffscreenPlainSurface(g_r.w, g_r.h, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM,
                                                                    &g_r.readback, nullptr))) {
             g_r.readback = nullptr;
-            return false;
+            return nullptr;
         }
         sys = g_r.readback;
     }
-    if (FAILED(d->GetRenderTargetData(src, sys))) return false;
+    if (FAILED(d->GetRenderTargetData(src, sys))) return nullptr;
     D3DLOCKED_RECT lr;
-    if (FAILED(sys->LockRect(&lr, nullptr, D3DLOCK_READONLY))) return false;
+    if (FAILED(sys->LockRect(&lr, nullptr, D3DLOCK_READONLY))) return nullptr;
     const int step = sys == g_r.readback ? s : 1;  // (the full-size copy: each pixel's middle)
-    out->resize(size_t(W) * H);
+    g_r.readGen = 0;                               // (not the pixels kept until all are here)
+    g_r.readCache.resize(size_t(W) * H);
     for (int y = 0; y < H; y++) {
         const FxU32* row = reinterpret_cast<const FxU32*>(static_cast<const uint8_t*>(lr.pBits) +
                                                           size_t(y * step + step / 2) * lr.Pitch);
-        FxU32* o = out->data() + size_t(y) * W;
+        FxU32* o = g_r.readCache.data() + size_t(y) * W;
         if (step == 1) memcpy(o, row, size_t(W) * 4);
         else
             for (int x = 0; x < W; x++) o[x] = row[x * step + step / 2];
     }
     sys->UnlockRect();
-    g_r.readCache = *out;
     g_r.readGen = g_r.gen;
     g_r.readSurf = rt;
-    return true;
+    return g_r.readCache.data();
 }
 
-bool RenderReadAux(std::vector<FxU16>* out) {
-    if (!RenderReady()) return false;
+const FxU16* RenderReadAux() {
+    if (!RenderReady()) return nullptr;
     const int W = g_board.screenW, H = g_board.screenH;
-    const FxU32 fbz = St().r.fbzMode;
-    if (fbz & SST_ENALPHABUFFER) {  // the alpha buffer: the back buffer's alpha
-        std::vector<FxU32> px;
-        if (!RenderReadBuffer(GR_BUFFER_BACKBUFFER, &px)) return false;
-        out->resize(px.size());
-        for (size_t i = 0; i < px.size(); i++) (*out)[i] = FxU16(px[i] >> 24);
-        return true;
+    if (St().r.fbzMode & SST_ENALPHABUFFER) {  // the alpha buffer: the back buffer's alpha
+        const FxU32* px = RenderReadBuffer(GR_BUFFER_BACKBUFFER);
+        if (!px) return nullptr;
+        g_r.auxGen = 0;  // (not the depth)
+        g_r.auxCache.resize(size_t(W) * H);
+        for (size_t i = 0; i < g_r.auxCache.size(); i++) g_r.auxCache[i] = FxU16(px[i] >> 24);
+        return g_r.auxCache.data();
     }
     RenderFlush();
-    if (!DeviceUsable()) return false;
-    if (g_r.auxGen == g_r.gen && g_r.auxCache.size() == size_t(W) * H) {
-        *out = g_r.auxCache;
-        return true;
-    }
-    out->assign(size_t(W) * H, 0);
+    if (!DeviceUsable()) return nullptr;
+    if (g_r.auxGen == g_r.gen && g_r.auxCache.size() == size_t(W) * H) return g_r.auxCache.data();
     IDirect3DDevice9* d = g_r.dev;
     if (!g_r.depthTex) {
         GL_STUB("reading the depth buffer (no INTZ depth textures: read as 0)");
-        return true;
+        g_r.auxCache.assign(size_t(W) * H, 0);
+        g_r.auxGen = g_r.gen;
+        return g_r.auxCache.data();
     }
     if (!g_r.auxReadPs) g_r.auxReadPs = CompileFixed(d, kAuxReadPs);
     // Drawn into floats at the game's size (point sampling: each pixel's middle sample).
     if (!g_r.auxReadPs || !MakeTexture(&g_r.auxRead, W, H, D3DUSAGE_RENDERTARGET, D3DFMT_R32F, D3DPOOL_DEFAULT))
-        return false;
+        return nullptr;
     if (!g_r.auxReadback &&
         FAILED(d->CreateOffscreenPlainSurface(W, H, D3DFMT_R32F, D3DPOOL_SYSTEMMEM, &g_r.auxReadback, nullptr))) {
         g_r.auxReadback = nullptr;
-        return false;
+        return nullptr;
     }
     // The depth texture drawn into floats (it can't be the depth buffer meanwhile).
     IDirect3DSurface9* rt = nullptr;
-    g_r.auxRead->GetSurfaceLevel(0, &rt);
+    if (FAILED(g_r.auxRead->GetSurfaceLevel(0, &rt))) return nullptr;
     UseTarget(rt);
     UseDepth(nullptr);
     const D3DVIEWPORT9 vp = {0, 0, DWORD(W), DWORD(H), 0.0f, 1.0f};
@@ -163,30 +155,128 @@ bool RenderReadAux(std::vector<FxU16>* out) {
     SetPassState();
     UseShader(g_r.auxReadPs);
     BindStage(0, g_r.depthTex);
-    PointSampler(0);
+    PlainSampler(0);
     DrawQuad(RECT{0, 0, W, H}, 0.0f);
     BindStage(0, nullptr);
     g_r.batchState = false;
     EndDraw();
-    const HRESULT hr = rt ? d->GetRenderTargetData(rt, g_r.auxReadback) : E_FAIL;
-    if (rt) rt->Release();
-    if (FAILED(hr)) return false;
+    const HRESULT hr = d->GetRenderTargetData(rt, g_r.auxReadback);
+    rt->Release();
+    if (FAILED(hr)) return nullptr;
     D3DLOCKED_RECT lr;
-    if (FAILED(g_r.auxReadback->LockRect(&lr, nullptr, D3DLOCK_READONLY))) return false;
-    for (int y = 0; y < H; y++) {
-        const float* row = reinterpret_cast<const float*>(static_cast<const uint8_t*>(lr.pBits) + size_t(y) * lr.Pitch);
-        FxU16* o = out->data() + size_t(y) * W;
-        for (int x = 0; x < W; x++) o[x] = GlideDepth(row[x]);
-    }
+    if (FAILED(g_r.auxReadback->LockRect(&lr, nullptr, D3DLOCK_READONLY))) return nullptr;
+    g_r.auxGen = 0;  // (not the pixels kept until all are here)
+    g_r.auxCache.resize(size_t(W) * H);
+    // (Glide's 16-bit value from a depth as drawn, ClearDepth: Z or W, the same.)
+    for (int y = 0; y < H; y++)
+        pix::RowDepth16(reinterpret_cast<const float*>(static_cast<const uint8_t*>(lr.pBits) + size_t(y) * lr.Pitch),
+                        g_r.auxCache.data() + size_t(y) * W, size_t(W));
     g_r.auxReadback->UnlockRect();
-    g_r.auxCache = *out;
     g_r.auxGen = g_r.gen;
+    return g_r.auxCache.data();
+}
+
+namespace {
+
+// What RenderWritePixels uploads: the color, and beside it, unless `plain`, the depth each pixel is
+// tested and written with (its own, or the constant one) and whether it is written.
+struct LfbPixels {
+    int w, h;
+    const FxU32* argb;  // null: none
+    const FxU16* aux;   // null: none
+    const FxU8* mask;   // null: all written
+    bool alphaBuf;      // aux is the alpha buffer's, not depth
+    bool plain;
+};
+
+// A row of a plain color write, "written" in its alpha (four at a time: a movie writes the whole
+// frame every frame).
+void PlainRow(const FxU32* src, const FxU8* mask, FxU32* out, int w) {
+    const __m128i opaque = _mm_set1_epi32(int(0xFF000000u)), zero = _mm_setzero_si128();
+    int i = 0;
+    for (; i + 4 <= w; i += 4) {
+        __m128i v = _mm_or_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i)), opaque);
+        if (mask) {
+            FxU32 m4;
+            memcpy(&m4, mask + i, 4);
+            const __m128i written = _mm_unpacklo_epi16(_mm_unpacklo_epi8(_mm_cvtsi32_si128(int(m4)), zero), zero);
+            v = _mm_andnot_si128(_mm_cmpeq_epi32(written, zero), v);  // not written: 0
+        }
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(out + i), v);
+    }
+    for (; i < w; i++) out[i] = mask && !mask[i] ? 0 : src[i] | 0xFF000000u;
+}
+
+// The pixels into the upload textures (made when missing or too small), at their top left. Whether
+// they are there.
+bool UploadPixels(const LfbPixels& p) {
+    if (!g_r.upload || g_r.uploadW < p.w || g_r.uploadH < p.h) {
+        Release(g_r.upload);
+        Release(g_r.uploadAux);
+        g_r.uploadW = std::max(p.w, g_board.screenW);
+        g_r.uploadH = std::max(p.h, g_board.screenH);
+    }
+    if (!MakeTexture(&g_r.upload, g_r.uploadW, g_r.uploadH, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT) ||
+        (!p.plain && !MakeTexture(&g_r.uploadAux, g_r.uploadW, g_r.uploadH, D3DUSAGE_DYNAMIC, D3DFMT_A32B32G32R32F,
+                                  D3DPOOL_DEFAULT)))
+        return false;
+    D3DLOCKED_RECT lc, la = {};
+    if (FAILED(g_r.upload->LockRect(0, &lc, nullptr, D3DLOCK_DISCARD))) return false;
+    if (!p.plain && FAILED(g_r.uploadAux->LockRect(0, &la, nullptr, D3DLOCK_DISCARD))) {
+        g_r.upload->UnlockRect(0);
+        return false;
+    }
+    const FxU16 constDepth = FxU16(St().lfbConstantDepth);
+    const float constAux[3] = {ClearDepth(constDepth), constDepth / 65535.0f, float(constDepth)};
+    for (int j = 0; j < p.h; j++) {
+        FxU32* crow = reinterpret_cast<FxU32*>(static_cast<uint8_t*>(lc.pBits) + size_t(j) * lc.Pitch);
+        const size_t row = size_t(j) * p.w;
+        if (p.plain) {
+            PlainRow(p.argb + row, p.mask ? p.mask + row : nullptr, crow, p.w);
+            continue;
+        }
+        float* arow = reinterpret_cast<float*>(static_cast<uint8_t*>(la.pBits) + size_t(j) * la.Pitch);
+        for (int i = 0; i < p.w; i++) {
+            const size_t k = row + i;
+            FxU32 c = p.argb ? p.argb[k] : 0;
+            if (p.aux && p.alphaBuf) c = (c & 0xFFFFFF) | FxU32(p.aux[k] & 0xFF) << 24;
+            crow[i] = c;
+            float* a = arow + size_t(i) * 4;
+            if (p.aux && !p.alphaBuf) {
+                const FxU16 z = p.aux[k];
+                a[0] = ClearDepth(z), a[1] = z / 65535.0f, a[2] = float(z);
+            } else {
+                a[0] = constAux[0], a[1] = constAux[1], a[2] = constAux[2];
+            }
+            a[3] = p.mask && !p.mask[k] ? 0.0f : 1.0f;
+        }
+    }
+    if (!p.plain) g_r.uploadAux->UnlockRect(0);
+    g_r.upload->UnlockRect(0);
     return true;
 }
+
+// LfbShader's key for a write through the pixel pipeline. `blend`: blended in the shader.
+uint64_t PipelineKey(const Regs& r, bool blend) {
+    uint64_t key = kLfbPipeline | kLfbDepthOut | (r.fogMode & 0xFFFF);
+    if (r.fbzMode & SST_ENCHROMAKEY) key |= kLfbChroma;
+    if (blend) {
+        key |= uint64_t(r.alphaMode & (SST_ENALPHAFUNC | SST_ALPHAFUNC | SST_RGBSRCFACT | SST_RGBDSTFACT |
+                                       SST_ASRCFACT | SST_ADSTFACT))
+               << 32;
+        if (r.fbzMode & SST_ENALPHABUFFER) key |= kLfbDstAlpha;
+    } else if ((r.alphaMode & SST_ENALPHAFUNC) && (r.alphaMode & SST_ALPHAFUNC) != SST_ALPHAFUNC) {
+        key |= uint64_t(r.alphaMode & (SST_ENALPHAFUNC | SST_ALPHAFUNC)) << 32;  // the alpha test alone, here
+    }
+    return key;
+}
+
+}  // namespace
 
 void RenderWritePixels(int buffer, int x, int y, int w, int h, const FxU32* argb, const FxU16* aux, const FxU8* mask,
                        bool pipeline) {
     if (!RenderReady() || w <= 0 || h <= 0 || (!argb && !aux)) return;
+    if (pipeline) StippleAdvance(St().r, mask, size_t(w) * h);
     RenderFlush();
     if (!DeviceUsable()) return;
     Dirty();
@@ -194,109 +284,38 @@ void RenderWritePixels(int buffer, int x, int y, int w, int h, const FxU32* argb
     const Regs& r = St().r;
     const bool alphaBuf = (r.fbzMode & SST_ENALPHABUFFER) != 0;
     if (!argb) pipeline = false;  // (the aux buffer alone: written directly)
-    // The depth each pixel is tested and written with: its own, or (the pipeline without
-    // one) the constant depth of grLfbConstantDepth.
-    const bool depthData = aux && !alphaBuf;
     // A plain color write (movies, menus: often every frame): the color alone, "written" in
     // its alpha. Otherwise the depth (and "written") beside it in floats.
     const bool plain = !pipeline && !aux;
-    if (!g_r.upload || g_r.uploadW < w || g_r.uploadH < h) {
-        if (g_r.upload) g_r.upload->Release(), g_r.upload = nullptr;
-        if (g_r.uploadAux) g_r.uploadAux->Release(), g_r.uploadAux = nullptr;
-        g_r.uploadW = std::max(w, g_board.screenW);
-        g_r.uploadH = std::max(h, g_board.screenH);
-    }
-    if (!MakeTexture(&g_r.upload, g_r.uploadW, g_r.uploadH, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT) ||
-        (!plain && !MakeTexture(&g_r.uploadAux, g_r.uploadW, g_r.uploadH, D3DUSAGE_DYNAMIC, D3DFMT_A32B32G32R32F,
-                                D3DPOOL_DEFAULT)))
-        return;
-    D3DLOCKED_RECT lc, la = {};
-    if (FAILED(g_r.upload->LockRect(0, &lc, nullptr, D3DLOCK_DISCARD))) return;
-    if (!plain && FAILED(g_r.uploadAux->LockRect(0, &la, nullptr, D3DLOCK_DISCARD))) {
-        g_r.upload->UnlockRect(0);
-        return;
-    }
-    const FxU16 constDepth = FxU16(St().lfbConstantDepth);
-    const float constAux[3] = {ClearDepth(constDepth), constDepth / 65535.0f, float(constDepth)};
-    for (int j = 0; j < h; j++) {
-        FxU32* crow = reinterpret_cast<FxU32*>(static_cast<uint8_t*>(lc.pBits) + size_t(j) * lc.Pitch);
-        const size_t row = size_t(j) * w;
-        if (plain) {  // (four at a time: a movie writes the whole frame every frame)
-            const FxU32* src = argb + row;
-            const FxU8* m = mask ? mask + row : nullptr;
-            const __m128i opaque = _mm_set1_epi32(int(0xFF000000u)), zero = _mm_setzero_si128();
-            int i = 0;
-            for (; i + 4 <= w; i += 4) {
-                __m128i v = _mm_or_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i)), opaque);
-                if (m) {
-                    FxU32 m4;
-                    memcpy(&m4, m + i, 4);
-                    const __m128i written =
-                        _mm_unpacklo_epi16(_mm_unpacklo_epi8(_mm_cvtsi32_si128(int(m4)), zero), zero);
-                    v = _mm_andnot_si128(_mm_cmpeq_epi32(written, zero), v);  // not written: 0
-                }
-                _mm_storeu_si128(reinterpret_cast<__m128i*>(crow + i), v);
-            }
-            for (; i < w; i++) crow[i] = m && !m[i] ? 0 : src[i] | 0xFF000000u;
-            continue;
-        }
-        float* arow = reinterpret_cast<float*>(static_cast<uint8_t*>(la.pBits) + size_t(j) * la.Pitch);
-        for (int i = 0; i < w; i++) {
-            const size_t k = row + i;
-            FxU32 c = argb ? argb[k] : 0;
-            if (aux && alphaBuf) c = (c & 0xFFFFFF) | FxU32(aux[k] & 0xFF) << 24;
-            crow[i] = c;
-            float* a = arow + size_t(i) * 4;
-            if (depthData) {
-                const FxU16 z = aux[k];
-                a[0] = ClearDepth(z), a[1] = z / 65535.0f, a[2] = float(z);
-            } else {
-                a[0] = constAux[0], a[1] = constAux[1], a[2] = constAux[2];
-            }
-            a[3] = mask && !mask[k] ? 0.0f : 1.0f;
-        }
-    }
-    if (!plain) g_r.uploadAux->UnlockRect(0);
-    g_r.upload->UnlockRect(0);
+    if (!UploadPixels(LfbPixels{w, h, argb, aux, mask, alphaBuf, plain})) return;
     if (pipeline) ApplyFixedState();  // the registers' state (the pipeline's), the rest set below
     else ApplyTargets(r);
     g_r.batchState = false;
-    UseTarget(Target(buffer == GR_BUFFER_FRONTBUFFER ? GR_BUFFER_FRONTBUFFER : GR_BUFFER_BACKBUFFER));
-    DWORD colorMask = 0;
-    if (argb) colorMask |= D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE;
-    if (aux && alphaBuf) colorMask |= D3DCOLORWRITEENABLE_ALPHA;
-    uint64_t key = 0;
+    IDirect3DSurface9* const target =
+        Target(buffer == GR_BUFFER_FRONTBUFFER ? GR_BUFFER_FRONTBUFFER : GR_BUFFER_BACKBUFFER);
+    UseTarget(target);
+    uint64_t key = kLfbDepthOut;
     bool shaderBlend = false;
     if (pipeline) {
         // The registers decide: blending, the alpha and depth tests, the write masks, clipping.
-        DWORD m = 0;
-        d->GetRenderState(D3DRS_COLORWRITEENABLE, &m);
-        RenderState(D3DRS_COLORWRITEENABLE, m & (colorMask | D3DCOLORWRITEENABLE_ALPHA));
         // PREFOG_COLOR with fog: blended in the shader against a copy of the target under the
         // rectangle (ApplyFixedState made the copy texture, and turned Direct3D's blending and alpha
         // test off), as triangles are.
         shaderBlend = BlendInShader(r) && g_r.dstCopy;
-        if (shaderBlend) {
-            key |= uint64_t(r.alphaMode & (SST_ENALPHAFUNC | SST_ALPHAFUNC | SST_RGBSRCFACT | SST_RGBDSTFACT |
-                                           SST_ASRCFACT | SST_ADSTFACT))
-                       << 32 |
-                   (alphaBuf ? kLfbDstAlpha : 0u);
-        } else if ((r.alphaMode & SST_ENALPHAFUNC) && (r.alphaMode & SST_ALPHAFUNC) != SST_ALPHAFUNC) {
-            key |= uint64_t(r.alphaMode & (SST_ENALPHAFUNC | SST_ALPHAFUNC)) << 32;  // the alpha test alone, here
-        }
-        RenderState(D3DRS_DEPTHBIAS, 0);
-        key |= kLfbPipeline | kLfbDepthOut | (r.fogMode & 0xFFFF) |
-               ((r.fbzMode & SST_ENCHROMAKEY) ? unsigned(kLfbChroma) : 0u);
+        key = PipelineKey(r, shaderBlend);
     } else {
+        DWORD colorMask = 0;
+        if (argb) colorMask |= D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE;
+        if (aux && alphaBuf) colorMask |= D3DCOLORWRITEENABLE_ALPHA;
+        const bool depth = aux && !alphaBuf;
         RenderState(D3DRS_ALPHABLENDENABLE, FALSE);
         RenderState(D3DRS_ALPHATESTENABLE, FALSE);
         RenderState(D3DRS_COLORWRITEENABLE, colorMask);
         RenderState(D3DRS_SCISSORTESTENABLE, FALSE);
-        RenderState(D3DRS_ZENABLE, depthData ? D3DZB_TRUE : D3DZB_FALSE);
+        RenderState(D3DRS_ZENABLE, depth ? D3DZB_TRUE : D3DZB_FALSE);
         RenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
-        RenderState(D3DRS_ZWRITEENABLE, depthData);
+        RenderState(D3DRS_ZWRITEENABLE, depth);
         RenderState(D3DRS_DEPTHBIAS, 0);
-        key = kLfbDepthOut;
     }
     if (plain && !g_r.copyPs) g_r.copyPs = CompileFixed(d, kCopyPs);
     IDirect3DPixelShader9* ps = plain ? g_r.copyPs : LfbShader(key);
@@ -304,20 +323,19 @@ void RenderWritePixels(int buffer, int x, int y, int w, int h, const FxU32* argb
     UseShader(ps);
     BindStage(0, g_r.upload);
     BindStage(1, plain ? nullptr : g_r.uploadAux);
-    PointSampler(0);
-    PointSampler(1);
+    PlainSampler(0);
+    PlainSampler(1);
     const int s = g_r.scale;
     const RECT rc = {x * s, y * s, (x + w) * s, (y + h) * s};
     if (shaderBlend) {
-        IDirect3DSurface9* t = Target(buffer == GR_BUFFER_FRONTBUFFER ? GR_BUFFER_FRONTBUFFER : GR_BUFFER_BACKBUFFER);
         IDirect3DSurface9* copy = nullptr;
         EndDraw();
-        if (t && SUCCEEDED(g_r.dstCopy->GetSurfaceLevel(0, &copy))) {
-            d->StretchRect(t, &rc, copy, &rc, D3DTEXF_NONE);
+        if (SUCCEEDED(g_r.dstCopy->GetSurfaceLevel(0, &copy))) {
+            d->StretchRect(target, &rc, copy, &rc, D3DTEXF_NONE);
             copy->Release();
         }
         BindStage(3, g_r.dstCopy);
-        PointSampler(3);
+        PlainSampler(3);
     } else {
         BindStage(3, nullptr);
     }
@@ -325,8 +343,11 @@ void RenderWritePixels(int buffer, int x, int y, int w, int h, const FxU32* argb
     BindStage(0, nullptr);
     BindStage(1, nullptr);
     BindStage(3, nullptr);
-    // Shown at once when it went to the front buffer.
-    if (buffer == GR_BUFFER_FRONTBUFFER) Present();
+    // Shown at once when it went to the front buffer, or with what follows within a refresh of the
+    // last present (a game writing it a character at a time waited for the display for each).
+    if (buffer != GR_BUFFER_FRONTBUFFER) return;
+    if (QpcNow() - g_r.presentedAt >= RefreshPeriod()) Present();
+    else ShowLater(g_r.presentedAt + RefreshPeriod());
 }
 
 }  // namespace gl2d9

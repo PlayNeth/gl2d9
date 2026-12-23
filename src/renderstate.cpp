@@ -115,10 +115,11 @@ void EndDraw() {
     g_r.inScene = false;
 }
 
-// A sampler stage reading texels as they are (copies, tables).
-void PointSampler(int stage) {
-    SamplerState(stage, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-    SamplerState(stage, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+// A sampler stage of gl2d9's own (copies, tables, the frame): one level, clamped, its texels as
+// they are or smoothed (D3DTEXF_LINEAR).
+void PlainSampler(int stage, D3DTEXTUREFILTERTYPE filter) {
+    SamplerState(stage, D3DSAMP_MINFILTER, filter);
+    SamplerState(stage, D3DSAMP_MAGFILTER, filter);
     SamplerState(stage, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
     SamplerState(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     SamplerState(stage, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
@@ -177,6 +178,67 @@ void ColorConstant(float* out, FxU32 argb) {
     out[1] = ((argb >> 8) & 0xFF) / 255.0f;
     out[2] = (argb & 0xFF) / 255.0f;
     out[3] = (argb >> 24) / 255.0f;
+}
+
+// The pixel shader constants c0-c11 (kPs*), in one upload.
+void ApplyConstants(const GlideState& st) {
+    const Regs& r = st.r;
+    float k[kPsDepth + 1][4] = {};
+    ColorConstant(k[kPsColor0], r.color0);
+    ColorConstant(k[kPsColor1], r.color1);
+    ColorConstant(k[kPsFogColor], r.fogColor);
+    ColorConstant(k[kPsChromaKey], r.chromaKey);
+    const float delta[4] = {st.ccR / 255.0f, st.ccG / 255.0f, st.ccB / 255.0f, st.ccA / 255.0f};
+    memcpy(k[kPsDelta0], delta, sizeof(delta));
+    const float stip[4] = {float(r.stipple & 0xFF), float((r.stipple >> 8) & 0xFF), float((r.stipple >> 16) & 0xFF),
+                           float(r.stipple >> 24)};
+    memcpy(k[kPsStipple], stip, sizeof(stip));
+    const float tgt[4] = {1.0f / float(g_r.scale), float((r.alphaMode & SST_ALPHAREF) >> SST_ALPHAREF_SHIFT),
+                          1.0f / float(g_r.w), 1.0f / float(g_r.h)};
+    memcpy(k[kPsTarget], tgt, sizeof(tgt));
+    // x: compare to bias, zaColor's depth as drawn; y: the depth bias (signed, Glide's units);
+    // z: an overlay's pull forward (overlaybias steps).
+    const float depthK[4] = {ClearDepth(FxU16(r.zaColor & SST_ZACOLOR_DEPTH)), float(FxI16(r.zaColor & 0xFFFF)),
+                             float(g_config.overlayBias), 0};
+    memcpy(k[kPsDepth], depthK, sizeof(depthK));
+    for (int t = 0; t < 2 && t < g_board.numTmu; t++) {
+        const TmuRegs& tr = r.tmu[t];
+        // The coordinates' scale: texture coordinates are in 256ths of the texture's longer
+        // side. (The LOD the detail and LOD fraction factors take is computed from them,
+        // whether the texel is sampled or not.)
+        const int asp = int((tr.tLOD & SST_LOD_ASPECT) >> SST_LOD_ASPECT_SHIFT);
+        const bool sWide = (tr.tLOD & SST_LOD_S_IS_WIDER) != 0;
+        const float sRange = sWide ? 256.0f : 256.0f / float(1 << asp);
+        const float tRange = sWide ? 256.0f / float(1 << asp) : 256.0f;
+        const float scale[4] = {1.0f / sRange, 1.0f / tRange, sRange, tRange};
+        memcpy(k[t == 0 ? kPsTexScale0 : kPsTexScale1], scale, sizeof(scale));
+        // Detail: the factor is ((bias - LOD) << scale) out of 255, at most detail max: bias in
+        // whole LODs (signed 6 bits), the LOD the texel's (as MAME's Voodoo has it).
+        int bias6 = int((tr.tDetail & SST_DETAIL_BIAS) >> SST_DETAIL_BIAS_SHIFT);
+        if (bias6 & 0x20) bias6 -= 0x40;
+        const float dk[4] = {float(bias6),
+                             float(1 << ((tr.tDetail & SST_DETAIL_SCALE) >> SST_DETAIL_SCALE_SHIFT)) / 255.0f,
+                             ((tr.tDetail & SST_DETAIL_MAX) >> SST_DETAIL_MAX_SHIFT) / 255.0f, 0};
+        memcpy(k[t == 0 ? kPsDetail0 : kPsDetail1], dk, sizeof(dk));
+    }
+    Constants(0, k[0], kPsDepth + 1);
+}
+
+// The fog table (s2), uploaded when it changed.
+void ApplyFogTable(const Regs& r) {
+    if ((r.fogMode & SST_ENFOGGING) && g_r.fogTex &&
+        (!g_r.fogValid || memcmp(g_r.fogLoaded, r.fogTable, GR_FOG_TABLE_SIZE))) {
+        D3DLOCKED_RECT lr;
+        if (SUCCEEDED(g_r.fogTex->LockRect(0, &lr, nullptr, RewriteLock()))) {
+            FxU32* px = static_cast<FxU32*>(lr.pBits);
+            for (int i = 0; i < GR_FOG_TABLE_SIZE; i++) px[i] = FxU32(r.fogTable[i]) << 24;
+            g_r.fogTex->UnlockRect(0);
+        }
+        memcpy(g_r.fogLoaded, r.fogTable, GR_FOG_TABLE_SIZE);
+        g_r.fogValid = true;
+    }
+    BindStage(2, g_r.fogTex);
+    PlainSampler(2, D3DTEXF_LINEAR);
 }
 
 }  // namespace
@@ -261,70 +323,74 @@ void ApplyFixedState() {
     }
     // The alpha test is the shader's (MakeShaderKey), on the 8-bit alpha as integers.
     RenderState(D3DRS_ALPHATESTENABLE, FALSE);
-    // The constants, in one upload.
-    float k[kPsDepth + 1][4] = {};
-    ColorConstant(k[kPsColor0], r.color0);
-    ColorConstant(k[kPsColor1], r.color1);
-    ColorConstant(k[kPsFogColor], r.fogColor);
-    ColorConstant(k[kPsChromaKey], r.chromaKey);
-    const float delta[4] = {st.ccR / 255.0f, st.ccG / 255.0f, st.ccB / 255.0f, st.ccA / 255.0f};
-    memcpy(k[kPsDelta0], delta, sizeof(delta));
-    const float stip[4] = {float(r.stipple & 0xFF), float((r.stipple >> 8) & 0xFF), float((r.stipple >> 16) & 0xFF),
-                           float(r.stipple >> 24)};
-    memcpy(k[kPsStipple], stip, sizeof(stip));
-    const float tgt[4] = {1.0f / float(g_r.scale), float((r.alphaMode & SST_ALPHAREF) >> SST_ALPHAREF_SHIFT),
-                          1.0f / float(g_r.w), 1.0f / float(g_r.h)};
-    memcpy(k[kPsTarget], tgt, sizeof(tgt));
-    // x: compare to bias, zaColor's depth as drawn; y: the depth bias (signed, Glide's units);
-    // z: an overlay's pull forward (overlaybias steps).
-    const float depthK[4] = {ClearDepth(FxU16(r.zaColor & SST_ZACOLOR_DEPTH)), float(FxI16(r.zaColor & 0xFFFF)),
-                             float(g_config.overlayBias), 0};
-    memcpy(k[kPsDepth], depthK, sizeof(depthK));
-    for (int t = 0; t < 2 && t < g_board.numTmu; t++) {
-        const TmuRegs& tr = r.tmu[t];
-        // The coordinates' scale: texture coordinates are in 256ths of the texture's longer
-        // side. (The LOD the detail and LOD fraction factors take is computed from them,
-        // whether the texel is sampled or not.)
-        const int asp = int((tr.tLOD & SST_LOD_ASPECT) >> SST_LOD_ASPECT_SHIFT);
-        const bool sWide = (tr.tLOD & SST_LOD_S_IS_WIDER) != 0;
-        const float sRange = sWide ? 256.0f : 256.0f / float(1 << asp);
-        const float tRange = sWide ? 256.0f / float(1 << asp) : 256.0f;
-        const float scale[4] = {1.0f / sRange, 1.0f / tRange, sRange, tRange};
-        memcpy(k[t == 0 ? kPsTexScale0 : kPsTexScale1], scale, sizeof(scale));
-        // Detail: the factor is ((bias - LOD) << scale) out of 255, at most detail max: bias in
-        // whole LODs (signed 6 bits), the LOD the texel's (as MAME's Voodoo has it).
-        int bias6 = int((tr.tDetail & SST_DETAIL_BIAS) >> SST_DETAIL_BIAS_SHIFT);
-        if (bias6 & 0x20) bias6 -= 0x40;
-        const float dk[4] = {float(bias6),
-                             float(1 << ((tr.tDetail & SST_DETAIL_SCALE) >> SST_DETAIL_SCALE_SHIFT)) / 255.0f,
-                             ((tr.tDetail & SST_DETAIL_MAX) >> SST_DETAIL_MAX_SHIFT) / 255.0f, 0};
-        memcpy(k[t == 0 ? kPsDetail0 : kPsDetail1], dk, sizeof(dk));
-    }
-    Constants(0, k[0], kPsDepth + 1);
+    ApplyConstants(st);
     if (shaderBlend && !g_r.dstCopy &&
         FAILED(d->CreateTexture(g_r.w, g_r.h, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_r.dstCopy,
                                 nullptr)))
         g_r.dstCopy = nullptr;
-    // Fog table.
-    if ((r.fogMode & SST_ENFOGGING) && g_r.fogTex &&
-        (!g_r.fogValid || memcmp(g_r.fogLoaded, r.fogTable, GR_FOG_TABLE_SIZE))) {
-        D3DLOCKED_RECT lr;
-        if (SUCCEEDED(g_r.fogTex->LockRect(0, &lr, nullptr, RewriteLock()))) {
-            FxU32* px = static_cast<FxU32*>(lr.pBits);
-            for (int i = 0; i < GR_FOG_TABLE_SIZE; i++) px[i] = FxU32(r.fogTable[i]) << 24;
-            g_r.fogTex->UnlockRect(0);
-        }
-        memcpy(g_r.fogLoaded, r.fogTable, GR_FOG_TABLE_SIZE);
-        g_r.fogValid = true;
-    }
-    BindStage(2, g_r.fogTex);
-    SamplerState(2, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-    SamplerState(2, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-    SamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-    SamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    ApplyFogTable(r);
 }
 
 namespace {
+
+// anisotropy= within what the GPU can (1: none).
+DWORD AnisotropyLimit() {
+    if (g_config.anisotropy <= 1) return 1;
+    if (!g_r.anisoLimit) {
+        D3DCAPS9 caps = {};
+        g_r.anisoLimit = 1;
+        if (SUCCEEDED(g_r.dev->GetDeviceCaps(&caps)) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC))
+            g_r.anisoLimit = std::max<DWORD>(1, std::min<DWORD>(DWORD(g_config.anisotropy), caps.MaxAnisotropy));
+        GL_LOG("anisotropy: %lu (the GPU: up to %lu)", static_cast<unsigned long>(g_r.anisoLimit),
+               static_cast<unsigned long>(caps.MaxAnisotropy));
+    }
+    return g_r.anisoLimit;
+}
+
+// A TMU's sampler, as its registers say.
+void ApplySampler(int tmu, const Regs& r) {
+    const TmuRegs& tr = r.tmu[tmu];
+    // The game's filtering; texfilter=linear and anisotropy= (dd2d9's) change it, except on
+    // cut-outs (a format with alpha, or chroma keying: trees, fences, sprites): made
+    // linear, their transparent texels blend into the edges (dark fringes); made
+    // anisotropic, the longer footprint reaches past their edges.
+    DWORD minF = (tr.textureMode & SST_TMINFILTER) ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+    DWORD magF = (tr.textureMode & SST_TMAGFILTER) ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+    DWORD aniso = 1;
+    if (g_config.texLinear || g_config.anisotropy > 1) {
+        static const bool kAlpha[16] = {false, false, true,  false, true, false, true, false,
+                                        true,  true,  false, true,  true, true,  true, false};
+        const bool cutout =
+            kAlpha[(tr.textureMode & SST_TFORMAT) >> SST_TFORMAT_SHIFT] || (r.fbzMode & SST_ENCHROMAKEY);
+        if (g_config.texLinear && !cutout) minF = magF = D3DTEXF_LINEAR;
+        // Only where the filtering is smooth: point (sharp on purpose) stays.
+        if (!cutout && minF == D3DTEXF_LINEAR && AnisotropyLimit() > 1) {
+            minF = D3DTEXF_ANISOTROPIC;
+            aniso = AnisotropyLimit();
+        }
+    }
+    SamplerState(tmu, D3DSAMP_MINFILTER, minF);
+    SamplerState(tmu, D3DSAMP_MAGFILTER, magF);
+    SamplerState(tmu, D3DSAMP_MAXANISOTROPY, aniso);
+    const int lodMin = int(((tr.tLOD & SST_LODMIN) >> SST_LODMIN_SHIFT) >> 2),
+              lodMax = int(((tr.tLOD & SST_LODMAX) >> SST_LODMAX_SHIFT) >> 2);
+    SamplerState(tmu, D3DSAMP_MIPFILTER,
+                 lodMax <= lodMin                   ? D3DTEXF_NONE
+                 : (tr.textureMode & SST_TRILINEAR) ? D3DTEXF_LINEAR
+                                                    : D3DTEXF_POINT);
+    int b6 = int((tr.tLOD & SST_LODBIAS) >> SST_LODBIAS_SHIFT);
+    if (b6 & 0x20) b6 -= 0x40;
+    float lodBias = b6 / 4.0f;
+    SamplerState(tmu, D3DSAMP_MIPMAPLODBIAS, FloatBits(lodBias));
+    SamplerState(tmu, D3DSAMP_ADDRESSU,
+                 (tr.tLOD & SST_LOD_TMIRRORS)     ? D3DTADDRESS_MIRROR
+                 : (tr.textureMode & SST_TCLAMPS) ? D3DTADDRESS_CLAMP
+                                                  : D3DTADDRESS_WRAP);
+    SamplerState(tmu, D3DSAMP_ADDRESSV,
+                 (tr.tLOD & SST_LOD_TMIRRORT)     ? D3DTADDRESS_MIRROR
+                 : (tr.textureMode & SST_TCLAMPT) ? D3DTADDRESS_CLAMP
+                                                  : D3DTADDRESS_WRAP);
+}
 
 // Triangles' own: their shader (and compare to bias's second), the vertex format, the copy
 // blending in the shader reads (s3), and the TMUs' textures and samplers.
@@ -341,7 +407,7 @@ void ApplyTriangleState() {
     UseFvf(kFvf);
     const bool shaderBlend = BlendInShader(r);
     BindStage(3, shaderBlend ? g_r.dstCopy : nullptr);
-    if (shaderBlend) PointSampler(3);
+    if (shaderBlend) PlainSampler(3);
     // Textures.
     for (int t = 0; t < 2; t++) {
         IDirect3DTexture9* tex = nullptr;
@@ -355,57 +421,7 @@ void ApplyTriangleState() {
                          td.tableHash);
         }
         BindStage(t, tex);
-        if (!tex || t >= g_board.numTmu) continue;
-        const TmuRegs& tr = r.tmu[t];
-        // The game's filtering; texfilter=linear and anisotropy= (dd2d9's) change it, except on
-        // cut-outs (a format with alpha, or chroma keying: trees, fences, sprites): made
-        // linear, their transparent texels blend into the edges (dark fringes); made
-        // anisotropic, the longer footprint reaches past their edges.
-        DWORD minF = (tr.textureMode & SST_TMINFILTER) ? D3DTEXF_LINEAR : D3DTEXF_POINT;
-        DWORD magF = (tr.textureMode & SST_TMAGFILTER) ? D3DTEXF_LINEAR : D3DTEXF_POINT;
-        DWORD aniso = 1;
-        if (g_config.texLinear || g_config.anisotropy > 1) {
-            static const bool kAlpha[16] = {false, false, true,  false, true, false, true, false,
-                                            true,  true,  false, true,  true, true,  true, false};
-            const bool cutout =
-                kAlpha[(tr.textureMode & SST_TFORMAT) >> SST_TFORMAT_SHIFT] || (r.fbzMode & SST_ENCHROMAKEY);
-            if (g_config.texLinear && !cutout) minF = magF = D3DTEXF_LINEAR;
-            if (g_config.anisotropy > 1 && !g_r.anisoLimit) {
-                D3DCAPS9 caps = {};
-                g_r.anisoLimit = 1;
-                if (SUCCEEDED(d->GetDeviceCaps(&caps)) && (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC))
-                    g_r.anisoLimit =
-                        std::max<DWORD>(1, std::min<DWORD>(DWORD(g_config.anisotropy), caps.MaxAnisotropy));
-                GL_LOG("anisotropy: %lu (the GPU: up to %lu)", static_cast<unsigned long>(g_r.anisoLimit),
-                       static_cast<unsigned long>(caps.MaxAnisotropy));
-            }
-            // Only where the filtering is smooth: point (sharp on purpose) stays.
-            if (g_r.anisoLimit > 1 && !cutout && minF == D3DTEXF_LINEAR) {
-                minF = D3DTEXF_ANISOTROPIC;
-                aniso = g_r.anisoLimit;
-            }
-        }
-        SamplerState(t, D3DSAMP_MINFILTER, minF);
-        SamplerState(t, D3DSAMP_MAGFILTER, magF);
-        SamplerState(t, D3DSAMP_MAXANISOTROPY, aniso);
-        const int lodMin = int(((tr.tLOD & SST_LODMIN) >> SST_LODMIN_SHIFT) >> 2),
-                  lodMax = int(((tr.tLOD & SST_LODMAX) >> SST_LODMAX_SHIFT) >> 2);
-        SamplerState(t, D3DSAMP_MIPFILTER,
-                     lodMax <= lodMin                   ? D3DTEXF_NONE
-                     : (tr.textureMode & SST_TRILINEAR) ? D3DTEXF_LINEAR
-                                                        : D3DTEXF_POINT);
-        int b6 = int((tr.tLOD & SST_LODBIAS) >> SST_LODBIAS_SHIFT);
-        if (b6 & 0x20) b6 -= 0x40;
-        float lodBias = b6 / 4.0f;
-        SamplerState(t, D3DSAMP_MIPMAPLODBIAS, FloatBits(lodBias));
-        SamplerState(t, D3DSAMP_ADDRESSU,
-                     (tr.tLOD & SST_LOD_TMIRRORS)     ? D3DTADDRESS_MIRROR
-                     : (tr.textureMode & SST_TCLAMPS) ? D3DTADDRESS_CLAMP
-                                                      : D3DTADDRESS_WRAP);
-        SamplerState(t, D3DSAMP_ADDRESSV,
-                     (tr.tLOD & SST_LOD_TMIRRORT)     ? D3DTADDRESS_MIRROR
-                     : (tr.textureMode & SST_TCLAMPT) ? D3DTADDRESS_CLAMP
-                                                      : D3DTADDRESS_WRAP);
+        if (tex) ApplySampler(t, r);
     }
 }
 

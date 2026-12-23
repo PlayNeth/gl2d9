@@ -274,6 +274,10 @@ void CoreSwap(int interval) {
     // (vsync=auto and an interval of 0: not paced, presented at once as the Voodoo swapped.)
     if (shown && paced > 0 && RenderPacedByCompositor()) unlocked([paced] { PaceSwap(paced); });
     if (!g_board.open || g_opened != board) return;
+    for (const int64_t start = QpcNow(); !RenderCaughtUp(start);) {
+        unlocked([] { SleepUntilQpc(QpcNow() + QpcFrequency() / 5000); });
+        if (!g_board.open || g_opened != board) return;
+    }
     WindowPump();
     // Nothing shown (minimized by Alt+Tab, the device lost): the swap didn't wait for the
     // display, so a refresh's time is waited instead, without the lock (else the game's loop

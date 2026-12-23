@@ -1,5 +1,5 @@
 project('gl2d9', 'cpp',
-  version : '1.3.1',
+  version : '1.3.2',
   default_options : ['cpp_std=c++17', 'warning_level=2', 'buildtype=release', 'b_ndebug=if-release'])
 
 cpp = meson.get_compiler('cpp')
@@ -7,7 +7,8 @@ if host_machine.system() != 'windows' or host_machine.cpu_family() != 'x86'
   error('gl2d9 targets 32-bit Windows; use --cross-file build-win32.txt')
 endif
 
-add_project_arguments('-Wno-unused-parameter', '-Wno-missing-field-initializers', '-msse2', '-mfpmath=sse', language : 'cpp')
+add_project_arguments('-Wno-unused-parameter', '-Wno-missing-field-initializers', '-msse2', '-mfpmath=sse',
+  '-DGL2D9_VERSION="' + meson.project_version() + '"', language : 'cpp')
 
 win_deps = []
 foreach lib : ['d3d9', 'gdi32', 'user32']
@@ -37,11 +38,13 @@ strip_arg = san_args.length() > 0 ? [] : ['-s']
 # What the three DLLs share: the emulated Voodoo and its renderer, and the entry points Glide 2
 # and 3 have alike.
 core = static_library('gl2d9core',
-  'src/main.cpp', 'src/aa.cpp', 'src/api_common.cpp', 'src/core.cpp', 'src/cpus.cpp', 'src/display.cpp', 'src/dpi.cpp', 'src/draw.cpp',
-    'src/gu.cpp', 'src/gu3df.cpp', 'src/gump.cpp', 'src/gutex.cpp', 'src/hook.cpp', 'src/lfb.cpp',
-    'src/present.cpp', 'src/render.cpp', 'src/renderlfb.cpp', 'src/renderstate.cpp', 'src/rendertex.cpp',
-    'src/shader.cpp', 'src/shadercache.cpp', 'src/state.cpp', 'src/stipple.cpp', 'src/targets.cpp',
-    'src/texmem.cpp', 'src/util.cpp', 'src/window.cpp',
+  'src/main.cpp', 'src/aa.cpp', 'src/api_common.cpp', 'src/config.cpp', 'src/core.cpp', 'src/cpus.cpp',
+    'src/crashlog.cpp', 'src/display.cpp', 'src/dpi.cpp', 'src/draw.cpp', 'src/gu.cpp',
+    'src/gu3df.cpp', 'src/gump.cpp', 'src/gutex.cpp', 'src/hook.cpp', 'src/lateshow.cpp', 'src/lfb.cpp',
+    'src/lfbformat.cpp', 'src/log.cpp', 'src/pacing.cpp', 'src/present.cpp', 'src/render.cpp',
+    'src/renderlfb.cpp', 'src/renderstate.cpp', 'src/rendertex.cpp', 'src/shader.cpp',
+    'src/shadercache.cpp', 'src/state.cpp', 'src/stipple.cpp', 'src/targets.cpp', 'src/texmem.cpp',
+    'src/util.cpp', 'src/window.cpp',
   cpp_args : san_args,
   dependencies : win_deps)
 

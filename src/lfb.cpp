@@ -11,6 +11,7 @@
 
 #include <algorithm>
 
+#include "lfbformat.h"
 #include "pixconv.h"
 #include "render.h"
 
@@ -34,23 +35,11 @@ struct LfbState {
     GrLfbWriteMode_t writeMode = GR_LFBWRITEMODE_565;
     bool pipeline = false;
     std::vector<FxU8> snapshot;  // the write lock's memory as filled
-    std::vector<FxU32> pixels;   // scratch: a buffer read back, or pixels to write
-    std::vector<FxU16> aux;      // and the aux buffer's
-    std::vector<FxU8> mask;
+    std::vector<FxU32> pixels;   // scratch: pixels to write,
+    std::vector<FxU16> aux;      // the aux buffer's,
+    std::vector<FxU8> mask;      // and which of them
 };
 LfbState g_l;
-
-// Bytes a pixel of a write mode takes in the lock's memory.
-int PixelBytes(int mode) {
-    switch (mode) {
-    case GR_LFBWRITEMODE_888:
-    case GR_LFBWRITEMODE_8888:
-    case GR_LFBWRITEMODE_565_DEPTH:
-    case GR_LFBWRITEMODE_555_DEPTH:
-    case GR_LFBWRITEMODE_1555_DEPTH: return 4;
-    default: return 2;
-    }
-}
 
 // Memory of `bytes`-byte pixels (2 or 4) for the frame, kept from lock to lock (zeroed when
 // made: the columns past the screen's width stay 0, nothing writes them).
@@ -69,73 +58,9 @@ FxU8* WriteMem() { return PixelBytes(g_l.writeMode) == 4 ? g_l.mem32 : g_l.mem; 
 
 int Lanes() { return int((St().r.lfbMode & SST_LFB_RGBALANES) >> SST_LFB_RGBALANES_SHIFT); }
 
-// The 16-bit formats with five bits a channel: in the RGBA and BGRA lanes their alpha (or
-// unused) bit is the lowest instead of the highest (5551, as MAME's Voodoo has it).
-bool Is555(int mode) {
-    return mode == GR_LFBWRITEMODE_555 || mode == GR_LFBWRITEMODE_555_DEPTH || mode == GR_LFBWRITEMODE_1555 ||
-           mode == GR_LFBWRITEMODE_1555_DEPTH;
-}
-
-// ARGB from a pixel of a write format (where the format has no alpha, grLfbConstantAlpha's:
-// what the pixel pipeline tests and blends with).
-FxU32 ToArgb(int mode, FxU32 v, int lanes) {
-    const FxU32 constantAlpha = (St().lfbConstantAlpha & 0xFF) << 24;
-    FxU32 c;
-    switch (mode) {
-    case GR_LFBWRITEMODE_565:
-    case GR_LFBWRITEMODE_565_DEPTH: c = (pix::Scalar565(v) & 0xFFFFFF) | constantAlpha; break;
-    case GR_LFBWRITEMODE_555:
-    case GR_LFBWRITEMODE_555_DEPTH:
-    case GR_LFBWRITEMODE_1555:
-    case GR_LFBWRITEMODE_1555_DEPTH:
-        if (lanes >= 2) v = (v >> 1) | (v & 1) << 15;  // 5551 to 1555
-        c = pix::Scalar1555(v);
-        if (mode == GR_LFBWRITEMODE_555 || mode == GR_LFBWRITEMODE_555_DEPTH) c = (c & 0xFFFFFF) | constantAlpha;
-        break;
-    case GR_LFBWRITEMODE_888:
-    case GR_LFBWRITEMODE_8888: {
-        FxU32 r, g, b, a;
-        // The lanes of grLfbWriteColorFormat: ARGB, ABGR, RGBA, BGRA.
-        switch (lanes) {
-        case 1: a = v >> 24, b = (v >> 16) & 0xFF, g = (v >> 8) & 0xFF, r = v & 0xFF; break;
-        case 2: r = v >> 24, g = (v >> 16) & 0xFF, b = (v >> 8) & 0xFF, a = v & 0xFF; break;
-        case 3: b = v >> 24, g = (v >> 16) & 0xFF, r = (v >> 8) & 0xFF, a = v & 0xFF; break;
-        default: a = v >> 24, r = (v >> 16) & 0xFF, g = (v >> 8) & 0xFF, b = v & 0xFF; break;
-        }
-        if (mode == GR_LFBWRITEMODE_888) return constantAlpha | r << 16 | g << 8 | b;
-        return a << 24 | r << 16 | g << 8 | b;
-    }
-    default: return 0;
-    }
-    // 16-bit lanes: ABGR and BGRA swap red and blue.
-    if (lanes == 1 || lanes == 3) c = (c & 0xFF00FF00u) | (c >> 16 & 0xFF) | (c & 0xFF) << 16;
-    return c;
-}
-
-// A pixel of a write format from ARGB (as the write lock's memory is filled).
-FxU32 FromArgb(int mode, FxU32 c, int lanes) {
-    FxU32 a = c >> 24, r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-    switch (mode) {
-    case GR_LFBWRITEMODE_888:
-    case GR_LFBWRITEMODE_8888:
-        switch (lanes) {
-        case 1: return a << 24 | b << 16 | g << 8 | r;
-        case 2: return r << 24 | g << 16 | b << 8 | a;
-        case 3: return b << 24 | g << 16 | r << 8 | a;
-        default: return a << 24 | r << 16 | g << 8 | b;
-        }
-    default: break;
-    }
-    if (lanes == 1 || lanes == 3) std::swap(r, b);
-    if (!Is555(mode)) return (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3);
-    FxU32 v = (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3);
-    if (mode == GR_LFBWRITEMODE_1555 || mode == GR_LFBWRITEMODE_1555_DEPTH) v |= 0x8000;
-    return lanes >= 2 ? (v << 1 | v >> 15) & 0xFFFF : v;  // 1555 to 5551
-}
+FxU32 ConstantAlpha() { return St().lfbConstantAlpha & 0xFF; }
 
 bool IsColorBuffer(int buffer) { return buffer == GR_BUFFER_FRONTBUFFER || buffer == GR_BUFFER_BACKBUFFER; }
-// The write modes with a depth value in the upper 16 bits.
-bool HasDepth(int mode) { return mode >= GR_LFBWRITEMODE_565_DEPTH && mode <= GR_LFBWRITEMODE_1555_DEPTH; }
 
 // The pixel i of a row of `bytes`-byte pixels (2 or 4).
 inline FxU32 Pixel(const FxU8* row, int i, int bytes) {
@@ -173,36 +98,21 @@ void Commit() {
     const int w = x1 - x0 + 1, h = y1 - y0 + 1;
     const bool color = IsColorBuffer(g_l.writeBuffer);
     const bool depth = !color || HasDepth(g_l.writeMode);
-    g_l.pixels.assign(color ? size_t(w) * h : 0, 0);
-    g_l.aux.assign(depth ? size_t(w) * h : 0, 0);
-    g_l.mask.assign(size_t(w) * h, 0);
+    g_l.pixels.resize(color ? size_t(w) * h : 0);
+    g_l.aux.resize(depth ? size_t(w) * h : 0);
+    g_l.mask.resize(size_t(w) * h);
     const int lanes = Lanes();
     const bool flip = g_l.writeOrigin == GR_ORIGIN_LOWER_LEFT;
     for (int j = 0; j < h; j++) {
-        const int y = y0 + j;
-        const FxU8* a = mem + size_t(y) * stride + size_t(x0) * bytes;
-        const FxU8* b = g_l.snapshot.data() + size_t(y) * stride + size_t(x0) * bytes;
+        const size_t at = size_t(y0 + j) * stride + size_t(x0) * bytes;
         // A lower-left origin: the memory's first row is the screen's bottom one.
-        const int row = flip ? h - 1 - j : j;
-        for (int i = 0; i < w; i++) {
-            FxU32 v = Pixel(a, i, bytes);
-            if (v == Pixel(b, i, bytes)) continue;
-            const size_t k = size_t(row) * w + i;
-            if (!color) {
-                g_l.aux[k] = FxU16(v);
-            } else {
-                if (HasDepth(g_l.writeMode)) g_l.aux[k] = FxU16(v >> 16);
-                if (bytes == 4 && g_l.writeMode != GR_LFBWRITEMODE_888 && g_l.writeMode != GR_LFBWRITEMODE_8888)
-                    v &= 0xFFFF;
-                g_l.pixels[k] = ToArgb(g_l.writeMode, v, lanes);
-            }
-            g_l.mask[k] = 1;
-        }
-    }
-    if (g_l.pipeline) {  // (stipple rotate mode: the register turns for each pixel written)
-        unsigned n = 0;
-        for (FxU8 m : g_l.mask) n += m;
-        RenderStippleAdvance(n);
+        const size_t k = size_t(flip ? h - 1 - j : j) * w;
+        // (Pixels that didn't change are converted too: the mask leaves them out.)
+        if (color)
+            RowToArgb(g_l.writeMode, lanes, ConstantAlpha(), mem + at, &g_l.pixels[k], depth ? &g_l.aux[k] : nullptr,
+                      size_t(w));
+        else memcpy(&g_l.aux[k], mem + at, size_t(w) * 2);
+        pix::RowDiffers(mem + at, g_l.snapshot.data() + at, bytes, &g_l.mask[k], size_t(w));
     }
     const int sy = flip ? H - 1 - y1 : y0;
     RenderWritePixels(g_l.writeBuffer, x0, sy, w, h, color ? g_l.pixels.data() : nullptr,
@@ -223,25 +133,20 @@ void FillForWrite() {
     FxU8* const mem = WriteMem();
     const bool flip = g_l.writeOrigin == GR_ORIGIN_LOWER_LEFT;
     const bool color = IsColorBuffer(g_l.writeBuffer);
-    const bool haveColor = color && RenderReadBuffer(g_l.writeBuffer, &g_l.pixels);
-    const bool haveAux = (!color || HasDepth(g_l.writeMode)) && RenderReadAux(&g_l.aux);
+    // (The depth first: reading the alpha buffer reads a color buffer too, and either's pixels last
+    // only until the next read.)
+    const FxU16* aux = !color || HasDepth(g_l.writeMode) ? RenderReadAux() : nullptr;
+    const FxU32* argb = color ? RenderReadBuffer(g_l.writeBuffer) : nullptr;
     const int lanes = Lanes();
-    if (haveColor && !haveAux && g_l.writeMode == GR_LFBWRITEMODE_565 && (lanes == 0 || lanes == 2)) {
-        // The common case, a row at a time. (Lanes 1 and 3 swap red and blue.)
-        for (int y = 0; y < H; y++)
-            pix::RowTo565(g_l.pixels.data() + size_t(flip ? H - 1 - y : y) * W,
-                          reinterpret_cast<FxU16*>(mem + size_t(y) * stride), size_t(W));
-        g_l.snapshot.assign(mem, mem + stride * H);
-        return;
-    }
     for (int y = 0; y < H; y++) {
-        const size_t srcRow = size_t(flip ? H - 1 - y : y) * W;
+        const size_t from = size_t(flip ? H - 1 - y : y) * W;
         FxU8* row = mem + size_t(y) * stride;
-        for (int x = 0; x < W; x++) {
-            FxU32 v = 0;
-            if (haveColor) v = FromArgb(g_l.writeMode, g_l.pixels[srcRow + x], lanes);
-            if (haveAux) v = color ? (v & 0xFFFF) | FxU32(g_l.aux[srcRow + x]) << 16 : g_l.aux[srcRow + x];
-            memcpy(row + size_t(x) * bytes, &v, bytes);
+        if (argb) {
+            RowFromArgb(g_l.writeMode, lanes, argb + from, aux ? aux + from : nullptr, row, size_t(W));
+        } else if (!color && aux) {
+            memcpy(row, aux + from, size_t(W) * 2);
+        } else {
+            memset(row, 0, size_t(W) * bytes);
         }
     }
     g_l.snapshot.assign(mem, mem + stride * H);
@@ -258,24 +163,21 @@ FxBool LfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode, GrO
     origin = origin == GR_ORIGIN_UPPER_LEFT ? GR_ORIGIN_UPPER_LEFT : GR_ORIGIN_LOWER_LEFT;
     if (type == GR_LFB_READ_ONLY) {
         if (g_l.readBuffer >= 0) return FXFALSE;
-        if (buffer != GR_BUFFER_FRONTBUFFER && buffer != GR_BUFFER_BACKBUFFER && buffer != GR_BUFFER_AUXBUFFER)
-            return FXFALSE;
+        if (!IsColorBuffer(buffer) && buffer != GR_BUFFER_AUXBUFFER) return FXFALSE;
         // What a write lock changed so far is in the buffer first.
         Commit();
         const int W = g_board.screenW, H = g_board.screenH;
         const size_t stride = size_t(StridePixels()) * 2;
         FxU16* m = reinterpret_cast<FxU16*>(g_l.mem);
-        if (IsColorBuffer(buffer) && RenderReadBuffer(buffer, &g_l.pixels)) {
-            for (int y = 0; y < H; y++) {
-                const FxU32* src = g_l.pixels.data() + size_t(origin == GR_ORIGIN_LOWER_LEFT ? H - 1 - y : y) * W;
-                pix::RowTo565(src, m + size_t(y) * StridePixels(), size_t(W));
-            }
-        } else if (!IsColorBuffer(buffer) && RenderReadAux(&g_l.aux)) {
-            for (int y = 0; y < H; y++)
-                memcpy(m + size_t(y) * StridePixels(),
-                       g_l.aux.data() + size_t(origin == GR_ORIGIN_LOWER_LEFT ? H - 1 - y : y) * W, size_t(W) * 2);
-        } else
-            for (int y = 0; y < H; y++) memset(m + size_t(y) * StridePixels(), 0, size_t(W) * 2);
+        const FxU32* argb = IsColorBuffer(buffer) ? RenderReadBuffer(buffer) : nullptr;
+        const FxU16* aux = IsColorBuffer(buffer) ? nullptr : RenderReadAux();
+        for (int y = 0; y < H; y++) {
+            const size_t from = size_t(origin == GR_ORIGIN_LOWER_LEFT ? H - 1 - y : y) * W;
+            FxU16* row = m + size_t(y) * StridePixels();
+            if (argb) pix::RowTo565(argb + from, row, size_t(W));
+            else if (aux) memcpy(row, aux + from, size_t(W) * 2);
+            else memset(row, 0, size_t(W) * 2);
+        }
         if (g_l.writeBuffer >= 0 && PixelBytes(g_l.writeMode) == 2) {
             // Both locked, sharing the memory: the read fill becomes what the write lock
             // compares with.
@@ -382,15 +284,14 @@ FxBool LfbReadRegion(GrBuffer_t src, FxU32 x, FxU32 y, FxU32 w, FxU32 h, FxU32 d
     w = std::min(w, W - x);
     h = std::min(h, H - y);
     Commit();
-    const bool color = IsColorBuffer(src);
-    if (color ? !RenderReadBuffer(src, &g_l.pixels) : !RenderReadAux(&g_l.aux)) return FXFALSE;
+    const FxU32* argb = IsColorBuffer(src) ? RenderReadBuffer(src) : nullptr;
+    const FxU16* aux = IsColorBuffer(src) ? nullptr : RenderReadAux();
+    if (!argb && !aux) return FXFALSE;
     for (FxU32 j = 0; j < h; j++) {
         FxU16* row = reinterpret_cast<FxU16*>(static_cast<FxU8*>(dst) + size_t(j) * dstStride);
-        if (!color) {
-            memcpy(row, g_l.aux.data() + size_t(y + j) * W + x, w * 2);
-            continue;
-        }
-        pix::RowTo565(g_l.pixels.data() + size_t(y + j) * W + x, row, w);
+        const size_t from = size_t(y + j) * W + x;
+        if (argb) pix::RowTo565(argb + from, row, w);
+        else memcpy(row, aux + from, size_t(w) * 2);
     }
     return FXTRUE;
 }
@@ -434,28 +335,19 @@ FxBool LfbWriteRegion(GrBuffer_t dst, FxU32 x, FxU32 y, GrLfbSrcFmt_t format, Fx
         }
     }
     const FxU32 W = FxU32(g_board.screenW), H = FxU32(g_board.screenH);
-    if (x >= W || y >= H) return FXTRUE;
+    if (x >= W || y >= H || !w || !h) return FXTRUE;
     const FxU32 cw = std::min(w, W - x), ch = std::min(h, H - y);
-    const int bytes = PixelBytes(int(format));
     const int lanes = Lanes();
     const bool depth = !color || HasDepth(int(format));
     Commit();
-    g_l.pixels.assign(color ? size_t(cw) * ch : 0, 0);
-    g_l.aux.assign(depth ? size_t(cw) * ch : 0, 0);
+    g_l.pixels.resize(color ? size_t(cw) * ch : 0);
+    g_l.aux.resize(depth ? size_t(cw) * ch : 0);
     for (FxU32 j = 0; j < ch; j++) {
         const FxU8* row = static_cast<const FxU8*>(src) + ptrdiff_t(j) * srcStride;
-        for (FxU32 i = 0; i < cw; i++) {
-            FxU32 v = 0;
-            memcpy(&v, row + size_t(i) * bytes, bytes);
-            const size_t k = size_t(j) * cw + i;
-            if (!color) {
-                g_l.aux[k] = FxU16(v);
-                continue;
-            }
-            if (depth) g_l.aux[k] = FxU16(v >> 16);
-            if (bytes == 4 && format != GR_LFBWRITEMODE_888 && format != GR_LFBWRITEMODE_8888) v &= 0xFFFF;
-            g_l.pixels[k] = ToArgb(int(format), v, lanes);
-        }
+        const size_t k = size_t(j) * cw;
+        if (color)
+            RowToArgb(int(format), lanes, ConstantAlpha(), row, &g_l.pixels[k], depth ? &g_l.aux[k] : nullptr, cw);
+        else memcpy(&g_l.aux[k], row, size_t(cw) * 2);
     }
     RenderWritePixels(dst, int(x), int(y), int(cw), int(ch), color ? g_l.pixels.data() : nullptr,
                       depth ? g_l.aux.data() : nullptr, nullptr, pixelPipeline != FXFALSE);

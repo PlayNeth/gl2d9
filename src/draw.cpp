@@ -52,6 +52,111 @@ void Convert(const RVtx& v, DVtx* o, bool flipY, const TmuParams& p) {
 
 // ---------------------------------------------------------------- drawing
 
+namespace {
+
+void DrawBatch(const DVtx* v, size_t vertices) {
+    BeginDraw();
+    if (g_r.inScene) g_r.dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, UINT(vertices / 3), v, sizeof(DVtx));
+}
+
+// Compare to bias with depth writes, in two passes: the first tests zaColor's depth and marks the
+// pixels that pass in the stencil buffer (no color or depth written); the second draws those,
+// writing the pixel's own depth, and clears the mark.
+void DrawMarked(const DVtx* v, size_t vertices) {
+    UseShader(g_r.batchPs);
+    RenderState(D3DRS_COLORWRITEENABLE, 0);
+    RenderState(D3DRS_ZFUNC, g_r.batchZFunc);
+    RenderState(D3DRS_ZWRITEENABLE, FALSE);
+    RenderState(D3DRS_STENCILENABLE, TRUE);
+    RenderState(D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
+    RenderState(D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
+    DrawBatch(v, vertices);
+    UseShader(g_r.biasWritePs);
+    RenderState(D3DRS_COLORWRITEENABLE, g_r.batchMask);
+    RenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+    RenderState(D3DRS_ZWRITEENABLE, TRUE);
+    RenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
+    RenderState(D3DRS_STENCILPASS, D3DSTENCILOP_ZERO);
+    DrawBatch(v, vertices);
+}
+
+// The target's pixels a triangle may cover (empty: none of it is on the target).
+RECT CoveredRect(const DVtx* v) {
+    const float x0 = std::min({v[0].x, v[1].x, v[2].x}), x1 = std::max({v[0].x, v[1].x, v[2].x});
+    const float y0 = std::min({v[0].y, v[1].y, v[2].y}), y1 = std::max({v[0].y, v[1].y, v[2].y});
+    // (Clamped as floats: far off the target they are past what a LONG holds. A NaN: 0.)
+    auto edge = [](float at, int size) { return at > 0.0f ? LONG(std::min(at, float(size))) : 0; };
+    return RECT{edge(std::floor(x0), g_r.w), edge(std::floor(y0), g_r.h), edge(std::ceil(x1) + 2, g_r.w),
+                edge(std::ceil(y1) + 2, g_r.h)};
+}
+
+// The batch in groups of triangles whose rectangles don't overlap, where a triangle must see what
+// the ones before it wrote: blended in the shader (`copies`), each is drawn over a copy of what it
+// covers; compare to bias with depth writes (biasWritePs), a later one tests against the depth an
+// earlier one wrote. None in a group reads what another of it writes, so a group is drawn at
+// once, over one copy (of its rectangles' union).
+void DrawInGroups(bool copies) {
+    IDirect3DDevice9* d = g_r.dev;
+    IDirect3DSurface9* rt = nullptr;
+    IDirect3DSurface9* copy = nullptr;
+    if (copies) {
+        d->GetRenderTarget(0, &rt);
+        g_r.dstCopy->GetSurfaceLevel(0, &copy);
+    }
+    if (g_r.biasWritePs) {
+        RenderState(D3DRS_STENCILREF, 1);
+        RenderState(D3DRS_STENCILMASK, 0xFF);
+        RenderState(D3DRS_STENCILWRITEMASK, 0xFF);
+        RenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
+        RenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
+    }
+    constexpr int kMaxGroup = 64;  // (the overlap test is quadratic: groups kept small)
+    RECT group[kMaxGroup];
+    int count = 0;
+    RECT all = {};
+    size_t first = 0;
+    auto drawGroup = [&](size_t end) {
+        if (!count) return;
+        count = 0;
+        if (copies) {
+            EndDraw();
+            if (rt && copy) d->StretchRect(rt, &all, copy, &all, D3DTEXF_NONE);
+        }
+        if (g_r.biasWritePs) DrawMarked(&g_r.batch[first], end - first);
+        else DrawBatch(&g_r.batch[first], end - first);
+    };
+    for (size_t i = 0; i + 3 <= g_r.batch.size(); i += 3) {
+        const RECT rc = CoveredRect(&g_r.batch[i]);
+        if (rc.right <= rc.left || rc.bottom <= rc.top) {  // (nothing on the target: left out)
+            drawGroup(i);
+            first = i + 3;
+            continue;
+        }
+        bool overlaps = count >= kMaxGroup;
+        for (int j = 0; j < count && !overlaps; j++) {
+            RECT both;
+            overlaps = IntersectRect(&both, &group[j], &rc) != FALSE;
+        }
+        if (overlaps) {
+            drawGroup(i);
+            first = i;
+        }
+        if (!count) all = rc;
+        else UnionRect(&all, &all, &rc);
+        group[count++] = rc;
+    }
+    drawGroup(g_r.batch.size());
+    if (g_r.biasWritePs) {  // (back to the batch's state, as ApplyState left it)
+        UseShader(g_r.batchPs);
+        RenderState(D3DRS_ZFUNC, g_r.batchZFunc);
+        RenderState(D3DRS_STENCILENABLE, FALSE);
+    }
+    Release(copy);
+    Release(rt);
+}
+
+}  // namespace
+
 void RenderFlush() {
     // (Without its shader the batch isn't drawn: fixed function would draw raw textures.)
     if (g_r.batch.empty() || !g_r.batchPs || !RenderReady()) {
@@ -59,101 +164,11 @@ void RenderFlush() {
         g_r.stipRows.clear();
         return;
     }
-    IDirect3DDevice9* d = g_r.dev;
     Dirty();
     if (!g_r.stipRows.empty()) UploadStippleRows();
     const bool copies = g_r.batchBlend && g_r.dstCopy;
-    if (copies || g_r.biasWritePs) {
-        // Blended in the shader, each triangle is drawn over a copy of what it covers (it may
-        // cover the one before); compare to bias with depth writes, in two passes, as a later
-        // one tests against the depth an earlier one wrote. The first tests zaColor's depth and
-        // marks the pixels that pass in the stencil buffer (no color or depth written); the
-        // second draws those, writing the pixel's own depth, and clears the mark. Triangles go
-        // in groups whose rectangles don't overlap: none in a group reads what another of it
-        // writes, so a group is drawn at once, over one copy (of its rectangles' union).
-        IDirect3DSurface9* rt = nullptr;
-        IDirect3DSurface9* copy = nullptr;
-        if (copies) {
-            d->GetRenderTarget(0, &rt);
-            g_r.dstCopy->GetSurfaceLevel(0, &copy);
-        }
-        if (g_r.biasWritePs) {
-            RenderState(D3DRS_STENCILREF, 1);
-            RenderState(D3DRS_STENCILMASK, 0xFF);
-            RenderState(D3DRS_STENCILWRITEMASK, 0xFF);
-            RenderState(D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP);
-            RenderState(D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP);
-        }
-        std::vector<RECT> group;
-        RECT all = {};
-        size_t first = 0;
-        auto drawGroup = [&](size_t end) {
-            if (group.empty()) return;
-            group.clear();
-            const DVtx* v = &g_r.batch[first];
-            const UINT n = UINT((end - first) / 3);
-            if (copies) {
-                EndDraw();
-                if (rt && copy) d->StretchRect(rt, &all, copy, &all, D3DTEXF_NONE);
-            }
-            BeginDraw();
-            if (!g_r.inScene) return;
-            if (g_r.biasWritePs) {
-                UseShader(g_r.batchPs);
-                RenderState(D3DRS_COLORWRITEENABLE, 0);
-                RenderState(D3DRS_ZFUNC, g_r.batchZFunc);
-                RenderState(D3DRS_ZWRITEENABLE, FALSE);
-                RenderState(D3DRS_STENCILENABLE, TRUE);
-                RenderState(D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
-                RenderState(D3DRS_STENCILPASS, D3DSTENCILOP_REPLACE);
-                d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, n, v, sizeof(DVtx));
-                UseShader(g_r.biasWritePs);
-                RenderState(D3DRS_COLORWRITEENABLE, g_r.batchMask);
-                RenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
-                RenderState(D3DRS_ZWRITEENABLE, TRUE);
-                RenderState(D3DRS_STENCILFUNC, D3DCMP_EQUAL);
-                RenderState(D3DRS_STENCILPASS, D3DSTENCILOP_ZERO);
-            }
-            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, n, v, sizeof(DVtx));
-        };
-        for (size_t i = 0; i + 3 <= g_r.batch.size(); i += 3) {
-            const DVtx* v = &g_r.batch[i];
-            float x0 = std::min({v[0].x, v[1].x, v[2].x}), x1 = std::max({v[0].x, v[1].x, v[2].x});
-            float y0 = std::min({v[0].y, v[1].y, v[2].y}), y1 = std::max({v[0].y, v[1].y, v[2].y});
-            RECT rc = {LONG(std::floor(x0)), LONG(std::floor(y0)), LONG(std::ceil(x1)) + 2, LONG(std::ceil(y1)) + 2};
-            rc.left = std::clamp<LONG>(rc.left, 0, g_r.w), rc.right = std::clamp<LONG>(rc.right, rc.left, g_r.w);
-            rc.top = std::clamp<LONG>(rc.top, 0, g_r.h), rc.bottom = std::clamp<LONG>(rc.bottom, rc.top, g_r.h);
-            if (rc.right <= rc.left || rc.bottom <= rc.top) {  // (nothing on the target: left out)
-                drawGroup(i);
-                first = i + 3;
-                continue;
-            }
-            bool overlaps = group.size() >= 64;  // (the test is quadratic: groups kept small)
-            for (size_t j = 0; j < group.size() && !overlaps; j++) {
-                RECT both;
-                overlaps = IntersectRect(&both, &group[j], &rc) != FALSE;
-            }
-            if (overlaps) {
-                drawGroup(i);
-                first = i;
-            }
-            if (group.empty()) all = rc;
-            else UnionRect(&all, &all, &rc);
-            group.push_back(rc);
-        }
-        drawGroup(g_r.batch.size());
-        if (g_r.biasWritePs) {  // (back to the batch's state, as ApplyState left it)
-            UseShader(g_r.batchPs);
-            RenderState(D3DRS_ZFUNC, g_r.batchZFunc);
-            RenderState(D3DRS_STENCILENABLE, FALSE);
-        }
-        if (copy) copy->Release();
-        if (rt) rt->Release();
-    } else {
-        BeginDraw();
-        if (g_r.inScene)
-            d->DrawPrimitiveUP(D3DPT_TRIANGLELIST, UINT(g_r.batch.size() / 3), g_r.batch.data(), sizeof(DVtx));
-    }
+    if (copies || g_r.biasWritePs) DrawInGroups(copies);
+    else DrawBatch(g_r.batch.data(), g_r.batch.size());
     g_r.batch.clear();
     if (!g_r.stipRows.empty()) {
         g_r.stipRows.clear();
@@ -196,6 +211,7 @@ void DrawTriangles(const RVtx* v, int n) {
         g_r.batchBlend = BlendInShader(st.r);
         g_r.batchState = true;
     }
+    if ((st.r.fbzMode & SST_DRAWBUFFER) == SST_DRAWBUFFER_FRONT) FrontChanged();
     const bool flipY = (st.r.fbzMode & SST_YORIGIN) != 0;
     const size_t at = g_r.batch.size();
     g_r.batch.resize(at + size_t(n));
@@ -204,19 +220,7 @@ void DrawTriangles(const RVtx* v, int n) {
     const bool active1 = g_board.numTmu > 1 && TmuActive(st.r.tmu[1].textureMode);
     const TmuParams p = {active0 && (hints & 0x2), active1 && (hints & 0x8), active1 && ((hints & 0x10) || !active0)};
     for (int i = 0; i < n; i++) Convert(v[i], &g_r.batch[at + i], flipY, p);
-    if ((st.r.fbzMode & (SST_ENSTIPPLE | SST_ENSTIPPLEPATTERN)) == SST_ENSTIPPLE) {
-        // Rotate mode: where the register is, then each triangle's rows (StippleRows).
-        if (g_r.stipWrites != g_board.stippleWrites || g_r.stipPattern != st.r.stipple) {
-            g_r.stipWrites = g_board.stippleWrites;
-            g_r.stipPattern = st.r.stipple;
-            g_r.stipCount = 0;
-        }
-        for (int i = 0; i + 3 <= n; i += 3) {
-            float first, scan;
-            StippleRows(v + i, st.r, &first, &scan);
-            for (int j = 0; j < 3; j++) g_r.batch[at + i + j].st0[3] = first, g_r.batch[at + i + j].st1[3] = scan;
-        }
-    }
+    StippleTriangles(v, n, st.r, &g_r.batch[at]);
     if (g_r.batch.size() >= 3 * 4096 || g_r.stipRows.size() >= size_t(4) * 2048 * 256) RenderFlush();
 }
 
@@ -267,6 +271,7 @@ void RenderClear(FxU32 argb, FxU8 alpha, FxU16 depthValue) {
                         alpha / 255.0f};
     Constants(0, c, 1);
     DrawQuad(ClipRect(r), ClearDepth(depthValue));
+    if ((r.fbzMode & SST_DRAWBUFFER) == SST_DRAWBUFFER_FRONT) FrontChanged();
 }
 
 }  // namespace gl2d9

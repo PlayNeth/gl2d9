@@ -14,8 +14,6 @@
 
 namespace gl2d9 {
 
-#define GL2D9_VERSION "1.3.1"
-
 enum { kDisplaySwitch, kDisplayWindow, kDisplayBorderless };
 enum { kVSyncAuto, kVSyncOn, kVSyncOff };
 
@@ -46,7 +44,7 @@ struct Config {
     std::wstring logFile;              // empty: gl2d9.log next to the game's executable
 };
 extern Config g_config;
-void LoadConfig(HMODULE self);
+void LoadConfig(HMODULE self);  // (config.cpp)
 // dpi.cpp. MakeDpiAware: dpiaware=, once, as the DLL is loaded (after LogInit: logged).
 // WindowDpi: the scaling of the window's monitor, 96 where Windows scales the process.
 void MakeDpiAware();
@@ -56,27 +54,41 @@ void AdjustWindowRectForDpi(RECT* r, DWORD style, bool menu, DWORD exStyle, UINT
 // %LOCALAPPDATA%\gl2d9 under the game's name. Empty: nowhere.
 std::wstring ShaderCachePath();
 
-// ---------------------------------------------------------------- logging
-void LogInit();
+// (util.cpp) Running under Wine (ntdll's wine_get_version), asked once.
+bool OnWine();
+// Windows' own DLL of that name, loaded by its path in the system folder. Null: not there.
+HMODULE LoadSystemDll(const wchar_t* name);
+// A function of a module's (which may be null), null if it has none of that name.
+template <class Fn>
+Fn Proc(HMODULE m, const char* name) {
+    return m ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(m, name))) : nullptr;
+}
+
 // cpus.cpp. ApplyCpus: cpus=, the game's threads pinned (after LogInit: logged); whether they
 // are, and PinNewThread is to be called for each new one (DLL_THREAD_ATTACH).
 bool ApplyCpus();
 void PinNewThread();
-void CpusGlideUsed();                  // grSstWinOpen: the game uses Glide (cpus= stays when the DLL goes)
-void UndoCpusIfUnused();               // DLL unloaded, the process going on: cpus= undone if Glide went unused
+void CpusGlideUsed();     // grSstWinOpen: the game uses Glide (cpus= stays when the DLL goes)
+void UndoCpusIfUnused();  // DLL unloaded, the process going on: cpus= undone if Glide went unused
+// pacing.cpp.
+int64_t QpcNow();  // QueryPerformanceCounter
+int64_t QpcFrequency();
+void SleepUntilQpc(int64_t target);    // until QpcNow reaches it
+DWORD DisplayHz();                     // the display's refresh rate
 void LimitFrame();                     // fpslimit=: waits out the rest of the frame's time (at the buffer swap)
 void LimitSwapInterval(int interval);  // vsync=auto: grBufferSwap(2 or more), frames that many refreshes apart
-extern int g_logLevel;                 // (util.cpp) read at every log and trace site: inline
-inline int LogLevel() { return g_logLevel; }
-// Vsync under the desktop compositor (util.cpp): Present doesn't wait, gl2d9 paces the frames.
+// Vsync under the desktop compositor: Present doesn't wait, gl2d9 paces the frames.
 // CompositorPaced: whether it does (asks the compositor each time, logs a change; false with
 // vsync=off and under Wine). PaceSwap: after a present, waits for the next frame's slot,
 // `slots` refreshes on (the thread that swaps, without the lock).
 bool CompositorPaced();
 void PaceSwap(int slots);
-// Running under Wine (ntdll's wine_get_version), asked once.
-bool OnWine();
+
+// ---------------------------------------------------------------- logging (log.cpp, crashlog.cpp)
+void LogInit();
 void Log(int level, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+extern int g_logLevel;  // read at every log and trace site: inline
+inline int LogLevel() { return g_logLevel; }
 void LogFlush(bool processExit);
 void CrashLoggerRemove();   // before the DLL is unloaded (FreeLibrary)
 void PatchExitImports();    // log=1: ExitProcess and TerminateProcess logged from the game's modules (again: new ones)
@@ -104,7 +116,7 @@ void PutBackExitImports();  // before the DLL is unloaded (FreeLibrary): the imp
 // Glide is single-threaded by contract, but the window procedure (focus changes) and the
 // presentation of a frame can meet a game's rendering thread: every entry point that
 // touches the device or the state takes this.
-extern CRITICAL_SECTION g_lock;
+extern CRITICAL_SECTION g_lock;  // (main.cpp)
 struct Guard {
     Guard() { EnterCriticalSection(&g_lock); }
     ~Guard() { LeaveCriticalSection(&g_lock); }
@@ -118,7 +130,7 @@ struct Guard {
 // aborted, "requested the Runtime to terminate"). Called from the export's handler, after
 // the lock was released by unwinding. With a value: that returned (the call's failure).
 void CallFailed(const char* where);
-// Its log line only (util.cpp): for a handler that may not wait for the lock (the window
+// Its log line only (log.cpp): for a handler that may not wait for the lock (the window
 // procedure, on the window's thread) and whose failure isn't the renderer's.
 void LogCallFailed(const char* where);
 template <class T>

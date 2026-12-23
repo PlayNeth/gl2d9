@@ -1,0 +1,2 @@
+frames: more than the display.s
+last frame shown: 8 of 8

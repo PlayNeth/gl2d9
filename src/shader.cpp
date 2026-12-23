@@ -67,8 +67,6 @@ bool UsesLocal(FxU32 m) {
 
 }  // namespace
 
-// The alpha test and blending in the shader (BlendInShader): on c (float3) and a, the color
-// and alpha drawn, prefog (float3) the color before fog, and the target's pixel dstExpr.
 // The destination as blending reads it: the Voodoo has a destination alpha only with alpha
 // planes; without, its blending takes 0xFF (MAME's alpha_blend), not the target's alpha
 // channel, which isn't written then.
@@ -85,6 +83,8 @@ std::string AlphaTestCode(FxU32 am, const char* alpha8) {
     return std::string("  if (!(") + alpha8 + " " + kCmp[func] + " target.y)) discard;\n";
 }
 
+// The alpha test and blending in the shader (BlendInShader): on c (float3) and a, the color
+// and alpha drawn, prefog (float3) the color before fog, and the target's pixel dstExpr.
 std::string BlendCode(FxU32 am, const char* dstExpr) {
     // The alpha test (Direct3D's would test the blended alpha), on the 8-bit alpha (a is one
     // already: the triangles' ai / 255, the frame buffer writes' read from 8 bits).
@@ -158,7 +158,7 @@ std::string Generate(const ShaderKey& k) {
             s += "  float sbyte = dot(stipple, float4(fmod(px.y, 4) == float4(0, 1, 2, 3)));\n";
             s += "  float sbit = 7 - fmod(px.x, 8);\n";
         } else {
-            // Rotate mode, exact (render.cpp's StippleRows): the CPU walked the triangle's rows as
+            // Rotate mode, exact (stipple.cpp's StippleRows): the CPU walked the triangle's rows as
             // the Voodoo rasterizes them; each row's span and the register's position at its
             // first pixel are in the table (s4), the triangle's first entry and first scanline
             // in st0.w and st1.w. Pixels outside the Voodoo's span aren't drawn (its edges).
@@ -345,7 +345,6 @@ ShaderKey DepthWriteKey(ShaderKey k, const Regs& r) {
 
 bool TmuActive(FxU32 textureMode) { return UsesLocal(textureMode); }
 
-// PREFOG_COLOR differs from the source color only with fog on.
 // dd2d9's overlaybias, on Glide's blend factors: no depth write, or blending that adds or
 // multiplies (the destination's factor ONE, SRC_COLOR, ONE_MINUS_SRC_COLOR or PREFOG_COLOR;
 // the source's ZERO or DST_COLOR). Ordinary alpha blending doesn't count (NFS III blends
@@ -359,6 +358,7 @@ bool IsOverlay(const Regs& r) {
     return dst == 4 || dst == 2 || dst == 6 || dst == 15 || src == 0 || src == 2;
 }
 
+// PREFOG_COLOR differs from the source color only with fog on.
 bool BlendInShader(const Regs& r) {
     return (r.alphaMode & SST_ENALPHABLEND) && ((r.alphaMode & SST_RGBDSTFACT) >> SST_RGBDSTFACT_SHIFT) == 15 &&
            (r.fogMode & SST_ENFOGGING);

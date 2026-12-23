@@ -23,6 +23,13 @@ bool g_aware;
 DpiForWindowFn g_dpiForWindow;
 AdjustForDpiFn g_adjustForDpi;
 
+int SystemDpi() {
+    const HDC dc = GetDC(nullptr);
+    const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
+    if (dc) ReleaseDC(nullptr, dc);
+    return dpi;
+}
+
 BOOL CALLBACK FindOwnWindow(HWND h, LPARAM found) {
     DWORD pid = 0;
     GetWindowThreadProcessId(h, &pid);
@@ -36,13 +43,11 @@ BOOL CALLBACK FindOwnWindow(HWND h, LPARAM found) {
 void MakeDpiAware() {
     const HMODULE user = GetModuleHandleW(L"user32.dll");
     if (!user) return;
-    g_dpiForWindow = reinterpret_cast<DpiForWindowFn>(reinterpret_cast<void*>(GetProcAddress(user, "GetDpiForWindow")));
-    g_adjustForDpi =
-        reinterpret_cast<AdjustForDpiFn>(reinterpret_cast<void*>(GetProcAddress(user, "AdjustWindowRectExForDpi")));
+    g_dpiForWindow = Proc<DpiForWindowFn>(user, "GetDpiForWindow");
+    g_adjustForDpi = Proc<AdjustForDpiFn>(user, "AdjustWindowRectExForDpi");
     // Whether the process handles the scaling, however it came to (set here, or by the game's
     // manifest or compatibility settings): then window mode is scaled by gl2d9.
-    const auto isAware =
-        reinterpret_cast<SetAwareFn>(reinterpret_cast<void*>(GetProcAddress(user, "IsProcessDPIAware")));
+    const auto isAware = Proc<SetAwareFn>(user, "IsProcessDPIAware");
     struct Done {
         SetAwareFn isAware;
         ~Done() { g_aware = isAware && isAware(); }
@@ -62,20 +67,16 @@ void MakeDpiAware() {
     // settings ("Override high DPI scaling") may have set it already: then left as it is.
     const char* how = nullptr;
     DWORD error = 0;
-    if (auto set = reinterpret_cast<SetContextFn>(
-            reinterpret_cast<void*>(GetProcAddress(user, "SetProcessDpiAwarenessContext")))) {
+    if (auto set = Proc<SetContextFn>(user, "SetProcessDpiAwarenessContext")) {
         if (set(reinterpret_cast<HANDLE>(INT_PTR(-4))))
             how = "per monitor";  // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
         else error = GetLastError();
     }
     if (!how && error != ERROR_ACCESS_DENIED) {
-        if (auto set =
-                reinterpret_cast<SetAwareFn>(reinterpret_cast<void*>(GetProcAddress(user, "SetProcessDPIAware"))))
+        if (auto set = Proc<SetAwareFn>(user, "SetProcessDPIAware"))
             if (set()) how = "the system's";
     }
-    const HDC dc = GetDC(nullptr);
-    const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
-    if (dc) ReleaseDC(nullptr, dc);
+    const int dpi = SystemDpi();
     if (how)
         GL_LOG("dpiaware: the process handles the display's scaling (%s; the system's %d DPI, %d%%)", how, dpi,
                dpi * 100 / 96);
@@ -92,9 +93,7 @@ UINT WindowDpi(HWND h) {
         const UINT dpi = g_dpiForWindow(h);
         if (dpi) return dpi;
     }
-    const HDC dc = GetDC(nullptr);
-    const int dpi = dc ? GetDeviceCaps(dc, LOGPIXELSX) : 96;
-    if (dc) ReleaseDC(nullptr, dc);
+    const int dpi = SystemDpi();
     return dpi > 0 ? UINT(dpi) : 96;
 }
 
