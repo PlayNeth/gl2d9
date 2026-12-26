@@ -7,6 +7,8 @@
   is kept back for it.
 - **A crash with the stack pointer off the stack** (after a return through a broken stack) has the
   thread's own stack in the log, with the calls that led there.
+- **The crash log's list of calls checks that code can be read** before it looks at it: code
+  protected or unloaded since cost the rest of the entry.
 - **`cpus` leaves gl2d9's own thread on any processor** (the one that shows the front buffer): it
   shared the game's one. With `log=2` the log names where each thread starts.
 - **`fpslimit` with several threads swapping** counts one frame at a time.
