@@ -39,6 +39,8 @@ static void Apply(const std::string& key, const std::string& rawVal, const std::
         if (v == "system") g_config.systemD3D9 = true;
         else if (v == "game" || v == "local") g_config.systemD3D9 = false;
         else ok = false;
+    } else if (key == "d3d9ex") {
+        onOff(&g_config.d3d9Ex);
     } else if (key == "vsync") {
         if (v == "auto" || v == "game") g_config.vsync = kVSyncAuto;
         else if (isBool) g_config.vsync = b ? kVSyncOn : kVSyncOff;

@@ -59,27 +59,13 @@ void Polygon(int n, const int* idx, const GrVertex* list, bool aa = false) {
     else CoreFan(g_poly.data(), n);
 }
 
-GrSstType BoardType() { return g_version == kGlide21 ? GR_SSTTYPE_VOODOO : GR_SSTTYPE_Voodoo2; }
-
-// The video timing grSstVRetraceOn and grSstVideoLine answer from: the refresh rate the
-// screen was opened with (60 Hz without one), the retrace the last 1/20 of a frame.
-double FramePhase() {
-    int hz = RefreshHz(g_board.refresh);
-    if (!hz) hz = 60;
-    static LARGE_INTEGER f;  // (asked once: games poll these in a loop)
-    if (!f.QuadPart) QueryPerformanceFrequency(&f);
-    LARGE_INTEGER c;
-    QueryPerformanceCounter(&c);
-    const double t = double(c.QuadPart) / double(f.QuadPart) * hz;
-    return t - std::floor(t);
-}
-
 #ifdef GLIDE21
 // Glide 2.1's frame buffer calls (grLfbGetWritePtr...), on the locks.
 GrLfbWriteMode_t g_lfb21Mode = GR_LFBWRITEMODE_565;
 GrOriginLocation_t g_lfb21Origin = GR_ORIGIN_UPPER_LEFT;
 bool g_lfb21Bypass = false;
-int g_lfb21Read = -1, g_lfb21Write = -1;
+int g_lfb21Read = -1, g_lfb21Write = -1;  // locked (-1: none)
+GrBuffer_t g_lfb21Asked = 0;              // the one the write lock was asked for
 #endif
 
 }  // namespace
@@ -317,7 +303,7 @@ GLAPI void grLfbEnd() try {
     ENTRY("grLfbEnd");
     if (g_lfb21Write >= 0) LfbUnlock(GR_LFB_WRITE_ONLY, g_lfb21Write);
     if (g_lfb21Read >= 0) LfbUnlock(GR_LFB_READ_ONLY, g_lfb21Read);
-    g_lfb21Read = g_lfb21Write = -1;
+    g_lfb21Read = g_lfb21Write = g_lfb21Asked = -1;
 } catch (...) { CallFailed(__func__); }
 GLAPI const FxU32* grLfbGetReadPtr(GrBuffer_t buffer) try {
     ENTRY("grLfbGetReadPtr");
@@ -335,21 +321,37 @@ GLAPI void* grLfbGetWritePtr(GrBuffer_t buffer) try {
     g_lfb21Write = -1;
     GrLfbInfo_t info = {};
     info.size = sizeof(info);
-    if (!LfbLock(GR_LFB_WRITE_ONLY, buffer, g_lfb21Mode, g_lfb21Origin, g_lfb21Bypass ? FXFALSE : FXTRUE, &info))
+    // (The depth buffer's pointer comes whatever the mode, and that mode's writes go there whatever the
+    // buffer: the mode is a register of its own on the card.)
+    g_lfb21Asked = buffer;
+    GrLfbWriteMode_t mode = g_lfb21Mode;
+    if (mode == GR_LFBWRITEMODE_ZA16) buffer = GR_BUFFER_AUXBUFFER;
+    if (buffer == GR_BUFFER_AUXBUFFER) mode = GR_LFBWRITEMODE_ZA16;
+    if (!LfbLock(GR_LFB_WRITE_ONLY, buffer, mode, g_lfb21Origin, g_lfb21Bypass ? FXFALSE : FXTRUE, &info))
         return nullptr;
     g_lfb21Write = buffer;
     return info.lfbPtr;
 } catch (...) { return CallFailed(__func__, nullptr); }
-GLAPI void grLfbWriteMode(GrLfbWriteMode_t mode) { g_lfb21Mode = mode; }
-GLAPI void grLfbOrigin(GrOriginLocation_t origin) { g_lfb21Origin = origin; }
-GLAPI void grLfbBypassMode(GrLfbBypassMode_t mode) { g_lfb21Bypass = mode == GR_LFBBYPASS_ENABLE; }
+// These count from the call on, for a pointer the game has already too: what it wrote so far goes out as it
+// was, and the buffer is locked again.
+namespace {
+template <class T>
+void Lfb21Set(T& setting, T value) {
+    if (setting == value) return;
+    setting = value;
+    if (g_lfb21Asked >= 0) grLfbGetWritePtr(g_lfb21Asked);
+}
+}  // namespace
+GLAPI void grLfbWriteMode(GrLfbWriteMode_t mode) { Lfb21Set(g_lfb21Mode, mode); }
+GLAPI void grLfbOrigin(GrOriginLocation_t origin) { Lfb21Set(g_lfb21Origin, origin); }
+GLAPI void grLfbBypassMode(GrLfbBypassMode_t mode) { Lfb21Set(g_lfb21Bypass, mode == GR_LFBBYPASS_ENABLE); }
 GLAPI void grSstPassthruMode(GrPassthruMode_t) {}
 GLAPI void grSplash() {}
 GLAPI FxBool grSstOpen(GrScreenResolution_t res, GrScreenRefresh_t refresh, GrColorFormat_t format,
                        GrOriginLocation_t origin, GrSmoothingMode_t, int numBuffers) try {
     ENTRY("grSstOpen");
-    g_lfb21Read = g_lfb21Write = -1;  // (the locks don't outlive a board)
-    return CoreWinOpen(nullptr, res, refresh, format, origin, numBuffers, 1);
+    g_lfb21Read = g_lfb21Write = g_lfb21Asked = -1;  // (the locks don't outlive a board)
+    return CoreWinOpen(nullptr, res, refresh, format, origin, std::clamp(numBuffers, 1, 3), 1);
 } catch (...) { return CallFailed(__func__, FXFALSE); }
 #else
 GLAPI void grSplash(float, float, float, float, FxU32) {}
@@ -365,19 +367,18 @@ GLAPI void grGlideInit() try {
 } catch (...) { CallFailed(__func__); }
 GLAPI void grGlideGetVersion(char version[80]) try {
     if (!version) return;
-    lstrcpynA(version, g_version == kGlide21 ? "Glide Version 2.1.1" : "Glide Version 2.56", 80);
+    lstrcpynA(version, g_version == kGlide21 ? "Glide(tm) Version 2.1.1" : "2.56", 80);
 } catch (...) { CallFailed(__func__); }
 GLAPI void grGlideShamelessPlug(FxBool) {}
 GLAPI FxBool grSstQueryHardware(GrHwConfiguration* hw) try {
     ENTRY("grSstQueryHardware");
     CoreEnsureInit();
-    CoreHwConfig(hw, BoardType());
+    CoreHwConfig(hw, g_version != kGlide21);
     return hw ? FXTRUE : FXFALSE;
 } catch (...) { return CallFailed(__func__, FXFALSE); }
 GLAPI FxBool grSstQueryBoards(GrHwConfiguration* hw) try {
     if (!hw) return FXFALSE;
-    memset(hw, 0, sizeof(*hw));
-    hw->num_sst = 1;
+    hw->num_sst = 1;  // (3dfx's leaves the rest as it is)
     return FXTRUE;
 } catch (...) { return CallFailed(__func__, FXFALSE); }
 GLAPI FxBool grSstWinOpen(FxU32 hwnd, GrScreenResolution_t res, GrScreenRefresh_t refresh, GrColorFormat_t format,
@@ -389,7 +390,7 @@ GLAPI void grSstWinClose() try {
     ENTRY("grSstWinClose");
     CoreWinClose();
 #ifdef GLIDE21
-    g_lfb21Read = g_lfb21Write = -1;
+    g_lfb21Read = g_lfb21Write = g_lfb21Asked = -1;
 #endif
 } catch (...) { CallFailed(__func__); }
 GLAPI FxBool grSstControl(GrControl_t) { return FXTRUE; }
@@ -399,13 +400,13 @@ GLAPI void grSstIdle() try {
 } catch (...) { CallFailed(__func__); }
 GLAPI FxBool grSstIsBusy() { return FXFALSE; }
 // FIFOs free, idle; vretrace
-GLAPI FxU32 grSstStatus() try { return 0x0FFFF03Fu | (FramePhase() >= 0.95 ? 0x40u : 0u); } catch (...) {
+GLAPI FxU32 grSstStatus() try { return 0x0FFFF03Fu | (CoreFramePhase() >= 0.95 ? 0x40u : 0u); } catch (...) {
     return CallFailed(__func__, 0);
 }
-GLAPI FxBool grSstVRetraceOn() try { return FramePhase() >= 0.95 ? FXTRUE : FXFALSE; } catch (...) {
+GLAPI FxBool grSstVRetraceOn() try { return CoreFramePhase() >= 0.95 ? FXTRUE : FXFALSE; } catch (...) {
     return CallFailed(__func__, FXFALSE);
 }
-GLAPI FxU32 grSstVideoLine() try { return FxU32(FramePhase() * (g_board.screenH + 45)); } catch (...) {
+GLAPI FxU32 grSstVideoLine() try { return FxU32(CoreVideoLine()); } catch (...) {
     return CallFailed(__func__, 0);
 }
 GLAPI FxU32 grSstScreenWidth() try { return FxU32(g_board.screenW); } catch (...) {
@@ -435,23 +436,6 @@ GLAPI void guColorCombineFunction(GrColorCombineFnc_t f) try {
     ENTRY("guColorCombineFunction");
     GuColorCombineFunction(f);
 } catch (...) { CallFailed(__func__); }
-// Runs of equal 16-bit pixels over the whole image as one row: count << 16 | pixel, 4 bytes
-// each; the bytes it takes (dst null: only counted). As 3dfx's gu.c (counts up to 32767).
-GLAPI int guEncodeRLE16(void* dst, void* src, FxU32 width, FxU32 height) try {
-    if (!src) return 0;
-    const FxU16* px = static_cast<const FxU16*>(src);
-    FxU32* out = static_cast<FxU32*>(dst);
-    const size_t n = size_t(width) * height;
-    int bytes = 0;
-    for (size_t i = 0; i < n;) {
-        size_t len = 1;
-        while (i + len < n && len < 0x7FFF && px[i + len] == px[i]) len++;
-        if (out) *out++ = FxU32(len) << 16 | px[i];
-        bytes += 4;
-        i += len;
-    }
-    return bytes;
-} catch (...) { return CallFailed(__func__, 0); }
 GLAPI FxU16 guEndianSwapBytes(FxU16 v) try { return FxU16((v >> 8) | (v << 8)); } catch (...) {
     return CallFailed(__func__, 0);
 }
@@ -560,3 +544,7 @@ GLAPI FxU32 pioInLong(unsigned short) { return 0; }
 GLAPI FxBool pioOutByte(unsigned short, FxU8) { return FXFALSE; }
 GLAPI FxBool pioOutWord(unsigned short, FxU16) { return FXFALSE; }
 GLAPI FxBool pioOutLong(unsigned short, FxU32) { return FXFALSE; }
+
+#ifndef GLIDE21
+GLAPI void gdbg_init() {}  // (3dfx's debug library: its one export in the Voodoo2's glide2x.dll)
+#endif

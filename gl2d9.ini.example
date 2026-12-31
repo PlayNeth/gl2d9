@@ -40,5 +40,8 @@ overlaybias=1
 shadercache=1
 ; system: Windows' own d3d9.dll | game: the one in the game's folder (DXVK, say)
 d3d9=system
+; on: a Direct3D 9Ex device (Windows Vista and later, Wine, DXVK), which Windows leaves alone at Alt+Tab and at a
+; change of the display mode; Direct3D 9 where there is none | off: Direct3D 9
+d3d9ex=on
 ; 0: off | 1: gl2d9.log next to the game (settings, device, errors; for bug reports) | 2: every Glide call (slow)
 log=0

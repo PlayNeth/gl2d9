@@ -8,7 +8,7 @@ void ReleaseTargets() {
     for (auto*& c : g_r.color) Release(c);
     Release(g_r.depth);
     Release(g_r.depthTex);
-    Release(g_r.fogTex);
+    g_r.fogTex.Release();
     Release(g_r.dstCopy);
     Release(g_r.look);
     Release(g_r.stipTex);
@@ -21,7 +21,6 @@ void ReleaseTargets() {
     Release(g_r.readSmallSys);
     Release(g_r.auxRead);
     Release(g_r.auxReadback);
-    g_r.readSurf = nullptr;
     Dirty();
     g_r.uploadW = g_r.uploadH = 0;
     g_r.fogValid = false;
@@ -63,9 +62,7 @@ bool MakeTargets() {
         ReleaseTargets();
         return false;
     }
-    if (FAILED(d->CreateTexture(GR_FOG_TABLE_SIZE, 1, 1, TextureUsage(), D3DFMT_A8R8G8B8, TexturePool(), &g_r.fogTex,
-                                nullptr)))
-        g_r.fogTex = nullptr;
+    g_r.fogTex.Make(GR_FOG_TABLE_SIZE, 1, 1);
     // Black, and the depth buffer at its farthest.
     for (auto* s : g_r.colorSurf) d->ColorFill(s, nullptr, D3DCOLOR_ARGB(0, 0, 0, 0));
     IDirect3DSurface9* old = nullptr;

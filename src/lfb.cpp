@@ -1,9 +1,9 @@
 // See lfb.h. The memory a lock gives is gl2d9's own, the same for reading and writing (as
 // the Voodoo's one address range): a read lock fills it with the buffer as 16-bit pixels, a
 // write lock with the buffer in the write mode's format and keeps a copy; at the write
-// unlock the pixels that differ from the copy are the ones written. A write lock in a 32-bit
-// mode has memory of its own (its rows are laid out differently: shared, a read lock's 16-bit
-// fill wrote over the game's 32-bit pixels, and the other way round).
+// unlock the pixels that differ from the copy are the ones written. A read lock and a write lock in a
+// 32-bit mode held together have memory each (the rows are laid out differently: shared, the read lock's
+// 16-bit fill wrote over the game's 32-bit pixels, and the other way round).
 // A limit of this: a pixel written with the value it already had is not seen. Without the
 // pixel pipeline that changes nothing; with it, that pixel is not blended, fogged or given the
 // constant depth, as the Voodoo would.
@@ -26,10 +26,11 @@ namespace {
 int StridePixels() { return g_board.screenW > 1024 ? 2048 : 1024; }
 
 struct LfbState {
-    FxU8* mem = nullptr;  // StridePixels() * 2 bytes a row: reads, and 16-bit writes
-    size_t size = 0;
-    FxU8* mem32 = nullptr;  // StridePixels() * 4 bytes a row: 32-bit writes
-    size_t size32 = 0;
+    struct {
+        FxU8* at = nullptr;  // rows of StridePixels(), of 2 or of 4 bytes each
+        size_t size = 0;
+    } mem[2];                               // the second for two locks that can't share the first
+    int readMem = 0, writeMem = 0;          // which of them a lock has
     int readBuffer = -1, writeBuffer = -1;  // locked buffers (-1: none)
     GrOriginLocation_t readOrigin = GR_ORIGIN_UPPER_LEFT, writeOrigin = GR_ORIGIN_UPPER_LEFT;
     GrLfbWriteMode_t writeMode = GR_LFBWRITEMODE_565;
@@ -41,20 +42,17 @@ struct LfbState {
 };
 LfbState g_l;
 
-// Memory of `bytes`-byte pixels (2 or 4) for the frame, kept from lock to lock (zeroed when
-// made: the columns past the screen's width stay 0, nothing writes them).
-FxU8* Memory(int bytes) {
-    FxU8*& mem = bytes == 4 ? g_l.mem32 : g_l.mem;
-    size_t& size = bytes == 4 ? g_l.size32 : g_l.size;
-    const size_t need = size_t(StridePixels()) * bytes * size_t(std::max(g_board.screenH, 1) + 1);
-    if (mem && size >= need) return mem;
-    if (mem) VirtualFree(mem, 0, MEM_RELEASE);
-    mem = static_cast<FxU8*>(VirtualAlloc(nullptr, need, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-    size = mem ? need : 0;
-    return mem;
+// Memory for the frame, large enough for 32-bit pixels, kept from lock to lock.
+FxU8* Memory(int which) {
+    auto& m = g_l.mem[which];
+    const size_t need = size_t(StridePixels()) * 4 * size_t(std::max(g_board.screenH, 1) + 1);
+    if (m.at && m.size >= need) return m.at;
+    if (m.at) VirtualFree(m.at, 0, MEM_RELEASE);
+    m.at = static_cast<FxU8*>(VirtualAlloc(nullptr, need, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    m.size = m.at ? need : 0;
+    return m.at;
 }
-// The write lock's memory.
-FxU8* WriteMem() { return PixelBytes(g_l.writeMode) == 4 ? g_l.mem32 : g_l.mem; }
+FxU8* WriteMem() { return g_l.mem[g_l.writeMem].at; }
 
 int Lanes() { return int((St().r.lfbMode & SST_LFB_RGBALANES) >> SST_LFB_RGBALANES_SHIFT); }
 
@@ -156,7 +154,7 @@ void FillForWrite() {
 
 FxBool LfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode, GrOriginLocation_t origin,
                FxBool pixelPipeline, GrLfbInfo_t* info) {
-    if (!g_board.open || !info || !RenderReady() || !Memory(2)) return FXFALSE;
+    if (!g_board.open || !info || !RenderReady()) return FXFALSE;
     type &= ~GR_LFB_NOIDLE;
     // 3dfx's grLfbLock takes every origin but upper-left, GR_ORIGIN_ANY too, as lower-left
     // (it sets the Y origin bit for any nonzero value).
@@ -164,11 +162,15 @@ FxBool LfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode, GrO
     if (type == GR_LFB_READ_ONLY) {
         if (g_l.readBuffer >= 0) return FXFALSE;
         if (!IsColorBuffer(buffer) && buffer != GR_BUFFER_AUXBUFFER) return FXFALSE;
+        // Beside a write lock of 16-bit pixels: the same memory.
+        const bool shared = g_l.writeBuffer >= 0 && PixelBytes(g_l.writeMode) == 2;
+        const int which = g_l.writeBuffer < 0 ? 0 : shared ? g_l.writeMem : 1 - g_l.writeMem;
+        if (!Memory(which)) return FXFALSE;
         // What a write lock changed so far is in the buffer first.
         Commit();
         const int W = g_board.screenW, H = g_board.screenH;
         const size_t stride = size_t(StridePixels()) * 2;
-        FxU16* m = reinterpret_cast<FxU16*>(g_l.mem);
+        FxU16* m = reinterpret_cast<FxU16*>(g_l.mem[which].at);
         const FxU32* argb = IsColorBuffer(buffer) ? RenderReadBuffer(buffer) : nullptr;
         const FxU16* aux = IsColorBuffer(buffer) ? nullptr : RenderReadAux();
         for (int y = 0; y < H; y++) {
@@ -178,23 +180,18 @@ FxBool LfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode, GrO
             else if (aux) memcpy(row, aux + from, size_t(W) * 2);
             else memset(row, 0, size_t(W) * 2);
         }
-        if (g_l.writeBuffer >= 0 && PixelBytes(g_l.writeMode) == 2) {
-            // Both locked, sharing the memory: the read fill becomes what the write lock
-            // compares with.
-            g_l.snapshot.assign(g_l.mem, g_l.mem + stride * H);
-        }
+        // (The read fill becomes what the write lock compares with.)
+        if (shared) g_l.snapshot.assign(g_l.mem[which].at, g_l.mem[which].at + stride * H);
+        g_l.readMem = which;
         g_l.readBuffer = buffer;
         g_l.readOrigin = origin;
         info->strideInBytes = StridePixels() * 2;
         info->origin = origin;
-        info->lfbPtr = g_l.mem;
-        info->writeMode = GR_LFBWRITEMODE_565;
+        info->lfbPtr = g_l.mem[which].at;
         St().r.lfbMode = (St().r.lfbMode & ~SST_LFB_YORIGIN) | (origin ? SST_LFB_YORIGIN : 0);
         return FXTRUE;
     }
     if (type != GR_LFB_WRITE_ONLY || g_l.writeBuffer >= 0) return FXFALSE;
-    if (PixelBytes(writeMode == GR_LFBWRITEMODE_ANY ? GR_LFBWRITEMODE_565 : writeMode) == 4 && !Memory(4))
-        return FXFALSE;
     if (writeMode == GR_LFBWRITEMODE_ANY)
         writeMode = buffer == GR_BUFFER_AUXBUFFER ? GR_LFBWRITEMODE_ZA16 : GR_LFBWRITEMODE_565;
     switch (writeMode) {
@@ -212,16 +209,21 @@ FxBool LfbLock(GrLock_t type, GrBuffer_t buffer, GrLfbWriteMode_t writeMode, GrO
     if (IsColorBuffer(buffer) ? writeMode == GR_LFBWRITEMODE_ZA16
                               : (buffer != GR_BUFFER_AUXBUFFER || writeMode != GR_LFBWRITEMODE_ZA16))
         return FXFALSE;
+    // Beside a read lock 16-bit pixels share its memory.
+    const bool shared = g_l.readBuffer >= 0 && PixelBytes(writeMode) == 2;
+    const int which = g_l.readBuffer < 0 ? 0 : shared ? g_l.readMem : 1 - g_l.readMem;
+    if (!Memory(which)) return FXFALSE;
+    g_l.writeMem = which;
     g_l.writeBuffer = buffer;
     g_l.writeMode = writeMode;
     g_l.writeOrigin = origin;
     g_l.pipeline = pixelPipeline != FXFALSE;
     try {
-        if (g_l.readBuffer >= 0 && PixelBytes(writeMode) == 2) {
-            // Read-locked too: the memory already holds the 16-bit pixels the game may be
-            // changing in place (as one address range). Compared with what it holds now.
+        if (shared) {
+            // The memory already holds the 16-bit pixels the game may be changing in place (as one
+            // address range). Compared with what it holds now.
             const size_t n = size_t(StridePixels()) * 2 * g_board.screenH;
-            g_l.snapshot.assign(g_l.mem, g_l.mem + n);
+            g_l.snapshot.assign(WriteMem(), WriteMem() + n);
         } else {
             FillForWrite();
         }
@@ -301,7 +303,7 @@ FxBool LfbWriteRegion(GrBuffer_t dst, FxU32 x, FxU32 y, GrLfbSrcFmt_t format, Fx
     if (!g_board.open || !src || !RenderReady()) return FXFALSE;
     const bool color = IsColorBuffer(dst);
     if (!color && dst != GR_BUFFER_AUXBUFFER) return FXFALSE;
-    if (!color) format = GR_LFBWRITEMODE_ZA16;
+    if (!color && format != GR_LFBWRITEMODE_ZA16) return FXFALSE;
     std::vector<FxU16> unpacked;
     if (format == GR_LFB_SRC_FMT_RLE16) {
         // guEncodeRLE16's runs (count << 16 | 565 color, the image as one row), unpacked to

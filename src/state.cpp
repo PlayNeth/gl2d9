@@ -287,6 +287,7 @@ void TexClampMode(GrChipID_t tmu, GrTextureClampMode_t s, GrTextureClampMode_t t
     FxU32& m = R().tmu[tmu].textureMode;
     m &= ~(SST_TCLAMPS | SST_TCLAMPT);
     m |= (s == GR_TEXTURECLAMP_CLAMP ? SST_TCLAMPS : 0) | (t == GR_TEXTURECLAMP_CLAMP ? SST_TCLAMPT : 0);
+    if (g_version != kGlide3x) return;  // (Glide 2 has no mirroring: 3dfx's wraps then)
     FxU32& lod = R().tmu[tmu].tLOD;
     lod &= ~(SST_LOD_TMIRRORS | SST_LOD_TMIRRORT);
     lod |= (s == GR_TEXTURECLAMP_MIRROR_EXT ? SST_LOD_TMIRRORS : 0) |

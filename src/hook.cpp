@@ -88,6 +88,7 @@ LRESULT HookProcBody(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 away = stale && !OursInFront();
             }
             if (away && !IsIconic(h) && !OnWine()) ShowWindow(h, SW_SHOWMINNOACTIVE);  // (Wine: see Activate)
+            if (open && g_w.suspended) RestoreMode();
             return 0;
         }
         if (!open) return 0;

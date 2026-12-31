@@ -180,10 +180,17 @@ void ColorConstant(float* out, FxU32 argb) {
     out[3] = (argb >> 24) / 255.0f;
 }
 
-// The pixel shader constants c0-c11 (kPs*), in one upload.
+// A TMU's LOD bias, in LODs (quarters, 6 bits signed).
+float LodBias(const TmuRegs& r) {
+    int b = int((r.tLOD & SST_LODBIAS) >> SST_LODBIAS_SHIFT);
+    if (b & 0x20) b -= 0x40;
+    return float(b) / 4.0f;
+}
+
+// The pixel shader constants c0-c13 (kPs*), in one upload.
 void ApplyConstants(const GlideState& st) {
     const Regs& r = st.r;
-    float k[kPsDepth + 1][4] = {};
+    float k[kPsLod1 + 1][4] = {};
     ColorConstant(k[kPsColor0], r.color0);
     ColorConstant(k[kPsColor1], r.color1);
     ColorConstant(k[kPsFogColor], r.fogColor);
@@ -220,8 +227,12 @@ void ApplyConstants(const GlideState& st) {
                              float(1 << ((tr.tDetail & SST_DETAIL_SCALE) >> SST_DETAIL_SCALE_SHIFT)) / 255.0f,
                              ((tr.tDetail & SST_DETAIL_MAX) >> SST_DETAIL_MAX_SHIFT) / 255.0f, 0};
         memcpy(k[t == 0 ? kPsDetail0 : kPsDetail1], dk, sizeof(dk));
+        int lodMin, lodMax;
+        LodRange(tr.tLOD, &lodMin, &lodMax);
+        const float lod[4] = {LodBias(tr), float(lodMin), float(lodMax), (tr.tLOD & SST_LOD_ODD) ? 1.0f : 0.0f};
+        memcpy(k[kPsLod0 + t], lod, sizeof(lod));
     }
-    Constants(0, k[0], kPsDepth + 1);
+    Constants(0, k[0], kPsLod1 + 1);
 }
 
 // The fog table (s2), uploaded when it changed.
@@ -229,15 +240,15 @@ void ApplyFogTable(const Regs& r) {
     if ((r.fogMode & SST_ENFOGGING) && g_r.fogTex &&
         (!g_r.fogValid || memcmp(g_r.fogLoaded, r.fogTable, GR_FOG_TABLE_SIZE))) {
         D3DLOCKED_RECT lr;
-        if (SUCCEEDED(g_r.fogTex->LockRect(0, &lr, nullptr, RewriteLock()))) {
+        if (SUCCEEDED(g_r.fogTex.Written()->LockRect(0, &lr, nullptr, 0))) {
             FxU32* px = static_cast<FxU32*>(lr.pBits);
             for (int i = 0; i < GR_FOG_TABLE_SIZE; i++) px[i] = FxU32(r.fogTable[i]) << 24;
-            g_r.fogTex->UnlockRect(0);
+            g_r.fogTex.Written()->UnlockRect(0);
+            g_r.fogValid = g_r.fogTex.Send();
+            memcpy(g_r.fogLoaded, r.fogTable, GR_FOG_TABLE_SIZE);
         }
-        memcpy(g_r.fogLoaded, r.fogTable, GR_FOG_TABLE_SIZE);
-        g_r.fogValid = true;
     }
-    BindStage(2, g_r.fogTex);
+    BindStage(2, g_r.fogTex.tex);
     PlainSampler(2, D3DTEXF_LINEAR);
 }
 
@@ -282,7 +293,7 @@ void ApplyTargets(const Regs& r) {
 
 // The registers' state that frame buffer writes through the pixel pipeline share with
 // triangles: the targets, depth, the write masks, blending, the alpha test, the pixel shader
-// constants c0-c11, the fog table (s2), and the copy blending in the shader reads.
+// constants c0-c13, the fog table (s2), and the copy blending in the shader reads.
 void ApplyFixedState() {
     IDirect3DDevice9* d = g_r.dev;
     const GlideState& st = St();
@@ -348,7 +359,7 @@ DWORD AnisotropyLimit() {
 }
 
 // A TMU's sampler, as its registers say.
-void ApplySampler(int tmu, const Regs& r) {
+void ApplySampler(int tmu, const Regs& r, bool shaderLevel) {
     const TmuRegs& tr = r.tmu[tmu];
     // The game's filtering; texfilter=linear and anisotropy= (dd2d9's) change it, except on
     // cut-outs (a format with alpha, or chroma keying: trees, fences, sprites): made
@@ -372,16 +383,19 @@ void ApplySampler(int tmu, const Regs& r) {
     SamplerState(tmu, D3DSAMP_MINFILTER, minF);
     SamplerState(tmu, D3DSAMP_MAGFILTER, magF);
     SamplerState(tmu, D3DSAMP_MAXANISOTROPY, aniso);
-    const int lodMin = int(((tr.tLOD & SST_LODMIN) >> SST_LODMIN_SHIFT) >> 2),
-              lodMax = int(((tr.tLOD & SST_LODMAX) >> SST_LODMAX_SHIFT) >> 2);
+    int lodMin, lodMax;
+    LodRange(tr.tLOD, &lodMin, &lodMax);
+    // The Voodoo takes the level of the LOD's whole part, Direct3D's POINT the nearest one: half a level
+    // less there. LINEAR for the levels dithered (what the dither looks like from afar), and with one TMU
+    // for lodBlend. Where the shader picks the level (ShaderPicksLevel) nothing is added to it.
+    constexpr float kHalfLevel = 0.5f - 1.0f / 128.0f;  // (a whole LOD is that level, not the one before)
+    const bool mips = lodMax > lodMin && !shaderLevel;
+    const bool linear = (tr.textureMode & (SST_TRILINEAR | SST_TLODDITHER)) != 0;
     SamplerState(tmu, D3DSAMP_MIPFILTER,
-                 lodMax <= lodMin                   ? D3DTEXF_NONE
-                 : (tr.textureMode & SST_TRILINEAR) ? D3DTEXF_LINEAR
-                                                    : D3DTEXF_POINT);
-    int b6 = int((tr.tLOD & SST_LODBIAS) >> SST_LODBIAS_SHIFT);
-    if (b6 & 0x20) b6 -= 0x40;
-    float lodBias = b6 / 4.0f;
-    SamplerState(tmu, D3DSAMP_MIPMAPLODBIAS, FloatBits(lodBias));
+                 mips && linear    ? D3DTEXF_LINEAR
+                 : lodMax > lodMin ? D3DTEXF_POINT
+                                   : D3DTEXF_NONE);
+    SamplerState(tmu, D3DSAMP_MIPMAPLODBIAS, FloatBits(!mips ? 0.0f : linear ? LodBias(tr) : LodBias(tr) - kHalfLevel));
     SamplerState(tmu, D3DSAMP_ADDRESSU,
                  (tr.tLOD & SST_LOD_TMIRRORS)     ? D3DTADDRESS_MIRROR
                  : (tr.textureMode & SST_TCLAMPS) ? D3DTADDRESS_CLAMP
@@ -421,7 +435,7 @@ void ApplyTriangleState() {
                          td.tableHash);
         }
         BindStage(t, tex);
-        if (tex) ApplySampler(t, r);
+        if (tex) ApplySampler(t, r, ShaderPicksLevel(key, t));
     }
 }
 

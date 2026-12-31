@@ -176,6 +176,23 @@ GLAPI void grErrorSetCallback(GrErrorCallbackFnc_t fn) try {
 GLAPI void grSstSelect(int) {}
 GLAPI void grSstConfigPipeline(GrChipID_t, FxU32, FxU32) {}
 GLAPI void grSstVidMode(FxU32, void*) {}
+// Runs of equal 16-bit pixels over the whole image as one row: count << 16 | pixel, 4 bytes
+// each; the bytes it takes (dst null: only counted). As 3dfx's gu.c (counts up to 32767).
+GLAPI int guEncodeRLE16(void* dst, void* src, FxU32 width, FxU32 height) try {
+    if (!src) return 0;
+    const FxU16* px = static_cast<const FxU16*>(src);
+    FxU32* out = static_cast<FxU32*>(dst);
+    const size_t n = size_t(width) * height;
+    int bytes = 0;
+    for (size_t i = 0; i < n;) {
+        size_t len = 1;
+        while (i + len < n && len < 0x7FFF && px[i + len] == px[i]) len++;
+        if (out) *out++ = FxU32(len) << 16 | px[i];
+        bytes += 4;
+        i += len;
+    }
+    return bytes;
+} catch (...) { return CallFailed(__func__, 0); }
 GLAPI void grCheckForRoom(FxI32) {}
 
 // ---------------------------------------------------------------- statistics

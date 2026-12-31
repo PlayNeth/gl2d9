@@ -68,8 +68,9 @@ struct State3 {
     Layout layout;
     Viewport vp;
     FxU32 coordSpace;
-    bool aa;           // grEnable(GR_AA_ORDERED) (3dfx's state.grEnableArgs)
-    bool palette6666;  // the last table downloaded (3dfx's state.tex_table)
+    FxU32 aa;           // grEnable(GR_AA_ORDERED) (3dfx's state.grEnableArgs)
+    FxU32 palette6666;  // the last table downloaded (3dfx's state.tex_table)
+    // (Whole words: no padding, which would hold anything, for a game that compares two states.)
 };
 
 Layout g_layout;
@@ -308,13 +309,15 @@ GLAPI FxI32 grQueryResolutions(const GrResolution* tmpl, GrResolution* out) try 
         // as every Glide game can run in it.
         int w, h;
         if (!ResolutionSize(r, &w, &h) || (r != GR_RESOLUTION_640x480 && !MonitorHasMode(w, h))) continue;
-        if (tmpl->refresh != any && tmpl->refresh != GR_REFRESH_60Hz) continue;
+        // (Any refresh rate there is a name for, where one is asked for; 60 Hz where not.)
+        const GrScreenRefresh_t hz = tmpl->refresh == any ? GrScreenRefresh_t(GR_REFRESH_60Hz) : tmpl->refresh;
+        if (!RefreshHz(hz)) continue;
         for (int c = 2; c <= 3; c++) {
             if (tmpl->numColorBuffers != any && tmpl->numColorBuffers != c) continue;
             for (int a = 0; a <= 1; a++) {
                 if (tmpl->numAuxBuffers != any && tmpl->numAuxBuffers != a) continue;
                 size += FxI32(sizeof(GrResolution));
-                if (out) *out++ = GrResolution{r, GR_REFRESH_60Hz, c, a};
+                if (out) *out++ = GrResolution{r, hz, c, a};
             }
         }
     }
@@ -334,32 +337,33 @@ GLAPI FxBool grReset(FxU32 what) try {
 GLAPI GrProc grGetProcAddress(char*) { return nullptr; }
 GLAPI const char* grGetString(FxU32 what) try {
     switch (what) {
-    case GR_EXTENSION: return "PALETTE6666 FOGCOORD";
+    case GR_EXTENSION: return "TEXMIRROR PALETTE6666 FOGCOORD RESOLUTION";
     case GR_HARDWARE: return "Voodoo2";
     case GR_RENDERER: return "Glide";
     case GR_VENDOR: return "3Dfx Interactive";
     case GR_VERSION: return "3.03";
-    default: return nullptr;
+    default: return "ERROR";
     }
 } catch (...) { return CallFailed(__func__, nullptr); }
 GLAPI FxU32 grGet(FxU32 what, FxU32 len, FxI32* p) try {
     ENTRY("grGet");
     if (!p) return 0;
     CoreEnsureInit();
+    // (Of a wrong length 3dfx's returns 1 and writes nothing.)
     auto one = [&](FxI32 v) -> FxU32 {
-        if (len != 4) return 0;
+        if (len != 4) return 1;
         *p = v;
         return 4;
     };
     auto two = [&](FxI32 a, FxI32 b) -> FxU32 {
-        if (len != 8) return 0;
+        if (len != 8) return 1;
         p[0] = a, p[1] = b;
         return 8;
     };
     switch (what) {
     case GR_BITS_DEPTH: return one(16);
     case GR_BITS_RGBA:
-        if (len != 16) return 0;
+        if (len != 16) return 1;
         p[0] = 5, p[1] = 6, p[2] = 5, p[3] = 0;
         return 16;
     case GR_BITS_GAMMA: return one(8);
@@ -380,7 +384,7 @@ GLAPI FxU32 grGet(FxU32 what, FxU32 len, FxI32* p) try {
     case GR_NUM_FB: return one(1);
     case GR_NUM_TMU: return one(g_board.numTmu);
     case GR_PENDING_BUFFERSWAPS: return one(0);
-    case GR_REVISION_FB: return one(2 + (g_board.numTmu == 1 ? 0x80 : 0x100));
+    case GR_REVISION_FB: return one(kVoodoo2Rev + (g_board.numTmu == 1 ? 0x80 : 0x100));
     case GR_REVISION_TMU: return one(4);
     case GR_STATS_LINES: return one(FxI32(g_board.linesDrawn));
     case GR_STATS_POINTS: return one(FxI32(g_board.pointsDrawn));
@@ -393,14 +397,17 @@ GLAPI FxU32 grGet(FxU32 what, FxU32 len, FxI32* p) try {
     case GR_STATS_PIXELS_OUT: return one(0);
     case GR_NUM_SWAP_HISTORY_BUFFER: return one(8);
     case GR_SWAP_HISTORY:
-        if (len != 32) return 0;
+        if (len != 32) return 1;
         for (int i = 0; i < 8; i++) p[i] = 0;
         return 32;
     case GR_SUPPORTS_PASSTHRU: return one(FXTRUE);
     case GR_TEXTURE_ALIGN: return one(8);
-    case GR_VIDEO_POSITION: return two(0, 0);
+    case GR_VIDEO_POSITION: {
+        const double line = CoreVideoLine();
+        return two(FxI32(line), FxI32((line - floor(line)) * g_board.screenW * 5 / 4));
+    }
     case GR_VIEWPORT:
-        if (len != 16) return 0;
+        if (len != 16) return 1;
         p[0] = g_vp.x, p[1] = g_vp.y, p[2] = g_vp.width, p[3] = g_vp.height;
         return 16;
     case GR_WDEPTH_MIN_MAX: return two(GR_WDEPTHVALUE_NEAREST, GR_WDEPTHVALUE_FARTHEST);
@@ -433,7 +440,7 @@ GLAPI void grDepthRange(float n, float f) try {
 GLAPI void grGlideGetState(void* state) try {
     ENTRY("grGlideGetState");
     if (!state) return;
-    State3 s{St(), g_layout, g_vp, g_coordSpace, g_aa, g_board.palette6666};
+    State3 s{St(), g_layout, g_vp, g_coordSpace, FxU32(g_aa), FxU32(g_board.palette6666)};
     memcpy(state, &s, sizeof(s));
 } catch (...) { CallFailed(__func__); }
 GLAPI void grGlideSetState(const void* state) try {
@@ -445,8 +452,8 @@ GLAPI void grGlideSetState(const void* state) try {
     g_layout = s.layout;
     g_vp = s.vp;
     g_coordSpace = s.coordSpace;
-    g_aa = s.aa;
-    g_board.palette6666 = s.palette6666;
+    g_aa = s.aa != 0;
+    g_board.palette6666 = s.palette6666 != 0;
 } catch (...) { CallFailed(__func__); }
 GLAPI void grGlideGetVertexLayout(void* layout) try {
     ENTRY("grGlideGetVertexLayout");
@@ -647,11 +654,19 @@ GLAPI FxBool grLfbWriteRegion(GrBuffer_t dst, FxU32 x, FxU32 y, GrLfbSrcFmt_t fm
 
 // .3df files: Glide 3's header holds log2 LODs and aspect.
 GLAPI FxBool gu3dfGetInfo(const char* name, Gu3dfInfo* info) try {
-    if (!Gu3dfGetInfo(name, info)) return FXFALSE;
+    if (!info) return FXFALSE;
+    // (A format it doesn't know: the sizes are filled in all the same, as 3dfx's.)
+    const GrLOD_t before = info->header.small_lod;
+    info->header.small_lod = -1;
+    const FxBool ok = Gu3dfGetInfo(name, info);
+    if (info->header.small_lod < 0) {  // (not read as far as the sizes)
+        info->header.small_lod = before;
+        return FXFALSE;
+    }
     info->header.small_lod = 8 - info->header.small_lod;
     info->header.large_lod = 8 - info->header.large_lod;
     info->header.aspect_ratio = 3 - info->header.aspect_ratio;
-    return FXTRUE;
+    return ok;
 } catch (...) { return CallFailed(__func__, FXFALSE); }
 GLAPI FxBool gu3dfLoad(const char* name, Gu3dfInfo* info) try {
     if (!info) return FXFALSE;

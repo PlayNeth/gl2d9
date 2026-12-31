@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+#include "turns.h"
+
 namespace gl2d9 {
 
 using namespace shared;  // (the log, settings files, clock, ...: shared/shared.h)
@@ -32,6 +34,7 @@ struct Config {
     int vsync = kVSyncAuto;            // auto: grBufferSwap's interval (0: at once); on / off: forced
     int scale = 1;                     // the game's resolution drawn N times larger on the GPU (1-8)
     bool systemD3D9 = true;            // Windows' own d3d9.dll, not one in the game folder (DXVK)
+    bool d3d9Ex = true;                // a Direct3D 9Ex device, not lost at Alt+Tab or a mode change (render.cpp)
     int tmuMB = 0;                     // texture memory a TMU reports (and games can use), MB; 0 = auto
     int fbMB = 4;                      // frame buffer memory reported, MB
     int tmus = 2;                      // texture units reported (1 or 2, every Glide)
@@ -97,8 +100,11 @@ void PutBackExitImports();  // before the DLL is unloaded (FreeLibrary): the imp
 // presentation of a frame can meet a game's rendering thread: every entry point that
 // touches the device or the state takes this.
 extern CRITICAL_SECTION g_lock;  // (main.cpp)
+extern Turns g_turns;            // (who gets it next: turns.h)
 struct Guard {
-    Guard() { EnterCriticalSection(&g_lock); }
+    Guard() { g_turns.Enter(&g_lock); }
+    struct Presenter {};  // (lateshow.cpp)
+    explicit Guard(Presenter) { g_turns.EnterAsPresenter(&g_lock); }
     ~Guard() { LeaveCriticalSection(&g_lock); }
     Guard(const Guard&) = delete;
     Guard& operator=(const Guard&) = delete;

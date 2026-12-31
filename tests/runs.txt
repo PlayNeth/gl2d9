@@ -1,0 +1,39 @@
+# The runs beside one of each program in tests/bin, for tools/runtests.sh (Wine) and wintests.exe (Windows):
+#   name | program and arguments | gl2d9.ini's lines (; between them) | lossshim.dll's SHIM, "loss" for none, empty without it
+# glidetest and turnstest say themselves what failed; another program's lines are checked as its own run's are.
+
+# Lost devices: 9Ex, Direct3D 9, and a 9Ex that makes no device.
+loss2        | glidetest 2 loss    |                             | loss
+loss3        | glidetest 3 loss    |                             | loss
+loss21       | glidetest 21 loss   |                             | loss
+loss2-dx9    | glidetest 2 loss    | d3d9ex=off                  | loss
+loss3-dx9    | glidetest 3 loss    | d3d9ex=off                  | loss
+loss3-noex   | glidetest 3 loss    |                             | noex
+loss2-window | glidetest 2 loss    | display=window              | loss
+
+# A game's threads, its window's size, another program in front (Windows only).
+threads2     | glidetest 2 threads | vsync=off                   |
+threads3     | glidetest 3 threads | vsync=off;d3d9ex=off        |
+reads2       | glidetest 2 reads   |                             |
+reads3-scale | glidetest 3 reads   | scale=2                     |
+resize2      | glidetest 2 resize  | vsync=off;display=window    |
+resize3-dx9  | glidetest 3 resize  | vsync=off;display=window;d3d9ex=off |
+focus2       | glidetest 2 focus 640 | display=switch            |
+focus3       | glidetest 3 focus   | display=borderless          |
+focus2-dx9   | glidetest 2 focus 640 | display=switch;d3d9ex=off |
+
+# Swaps that don't wait, on a display that makes presents wait (Wine only: on Windows the compositor doesn't);
+# the turns at the lock.
+swap0-fifo   | swap0               |                             | fifo
+turns        | turnstest           |                             |
+
+# What 3dfx's own DLLs answered and drew on a Voodoo2 (tests/voodoo2), and on a Voodoo Graphics
+# (tests/voodoo1) where the Voodoo2's answer can't be read.
+answers2     | glideprobe check 2 voodoo2  |                      |
+answers3     | glideprobe check 3 voodoo2  |                      |
+answers21    | glideprobe check 21 voodoo2 |                      |
+answers3v1   | glideprobe check 3 voodoo1  |                      |
+
+# The same things over and over: what the program has levels off.
+soak2        | glidetest 2 soak    | display=window              | loss
+soak3-dx9    | glidetest 3 soak    | display=window;d3d9ex=off   | loss

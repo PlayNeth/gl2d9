@@ -37,28 +37,24 @@ GrFog_t FogEntry(float f) {
     if (!(f >= 0.0f)) return 0;
     return GrFog_t(std::min(f, 1.0f) * 255.0f);
 }
+// The table of 1 - e^-x, brought to 1 at its last entry. (The difference in double, as 3dfx's DLLs have it
+// in the FPU: the last entry is 254 for a thin fog, not 255. Measured with glideprobe.)
+template <class X>
+void Exponential(GrFog_t* table, float density, X x) {
+    const auto fog = [&](int i) { return 1.0 - double(float(std::exp(-x(density * GuFogTableIndexToW(i))))); };
+    const float scale = float(1.0 / fog(GR_FOG_TABLE_SIZE - 1));
+    for (int i = 0; i < GR_FOG_TABLE_SIZE; i++) table[i] = FogEntry(float(fog(i) * scale));
+}
 }  // namespace
 
 float GuFogTableIndexToW(int i) { return float(std::pow(2.0, 3.0 + double(i >> 2)) / (8 - (i & 3))); }
 
 void GuFogGenerateExp(GrFog_t* table, float density) {
-    if (!table) return;
-    float dp = density * GuFogTableIndexToW(GR_FOG_TABLE_SIZE - 1);
-    const float scale = 1.0f / (1.0f - float(std::exp(-dp)));
-    for (int i = 0; i < GR_FOG_TABLE_SIZE; i++) {
-        dp = density * GuFogTableIndexToW(i);
-        table[i] = FogEntry((1.0f - float(std::exp(-dp))) * scale);
-    }
+    if (table) Exponential(table, density, [](float dp) { return dp; });
 }
 
 void GuFogGenerateExp2(GrFog_t* table, float density) {
-    if (!table) return;
-    float dp = density * GuFogTableIndexToW(GR_FOG_TABLE_SIZE - 1);
-    const float scale = 1.0f / (1.0f - float(std::exp(-(dp * dp))));
-    for (int i = 0; i < GR_FOG_TABLE_SIZE; i++) {
-        dp = density * GuFogTableIndexToW(i);
-        table[i] = FogEntry((1.0f - float(std::exp(-(dp * dp)))) * scale);
-    }
+    if (table) Exponential(table, density, [](float dp) { return dp * dp; });
 }
 
 void GuFogGenerateLinear(GrFog_t* table, float nearZ, float farZ) {

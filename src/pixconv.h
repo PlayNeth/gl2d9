@@ -246,6 +246,48 @@ inline void RowDepth16(const float* in, uint16_t* out, size_t n) {
     for (; i < n; i++) out[i] = ScalarDepth16(in[i]);
 }
 
+// Which of four pixels have a byte in the mask that isn't 0: all of the pixel's 32 bits, or none.
+inline __m128i Written4(const uint8_t* mask) {
+    uint32_t m4;
+    memcpy(&m4, mask, 4);
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i m = _mm_unpacklo_epi16(_mm_unpacklo_epi8(_mm_cvtsi32_si128(int(m4)), zero), zero);
+    return _mm_cmpgt_epi32(m, zero);
+}
+
+// How many bytes of a mask of 0s and 1s are 1.
+inline size_t CountMask(const uint8_t* mask, size_t n) {
+    size_t i = 0;
+    __m128i sum = _mm_setzero_si128();
+    for (; i + 16 <= n; i += 16) sum = _mm_add_epi64(sum, _mm_sad_epu8(detail::Load(mask + i), _mm_setzero_si128()));
+    size_t count = size_t(_mm_cvtsi128_si32(sum)) + size_t(_mm_cvtsi128_si32(_mm_srli_si128(sum, 8)));
+    for (; i < n; i++) count += mask[i];
+    return count;
+}
+
+// The alphas of ARGB pixels.
+inline void RowAlpha(const uint32_t* in, uint16_t* out, size_t n) {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8)
+        detail::Store(out + i, _mm_packs_epi32(_mm_srli_epi32(detail::Load(in + i), 24),
+                                               _mm_srli_epi32(detail::Load(in + i + 4), 24)));
+    for (; i < n; i++) out[i] = uint16_t(in[i] >> 24);
+}
+
+// The red, green and blue of each of n ARGB pixels put into `out`'s, whose alpha stays; with a mask, only
+// of those whose byte isn't 0.
+inline void RowPutRgb(const uint32_t* in, const uint8_t* mask, uint32_t* out, size_t n) {
+    size_t i = 0;
+    const __m128i rgb = _mm_set1_epi32(0xFFFFFF);
+    for (; i + 4 <= n; i += 4) {
+        const __m128i put = mask ? _mm_and_si128(rgb, Written4(mask + i)) : rgb;  // the bits of `out` that change
+        detail::Store(out + i, _mm_or_si128(_mm_andnot_si128(put, detail::Load(out + i)),
+                                            _mm_and_si128(put, detail::Load(in + i))));
+    }
+    for (; i < n; i++)
+        if (!mask || mask[i]) out[i] = (out[i] & 0xFF000000u) | (in[i] & 0xFFFFFFu);
+}
+
 // For each of n pixels of `bytes` bytes (2 or 4), 1 in `mask` where a and b differ, else 0.
 inline void RowDiffers(const void* a, const void* b, int bytes, uint8_t* mask, size_t n) {
     const auto* p = static_cast<const uint8_t*>(a);

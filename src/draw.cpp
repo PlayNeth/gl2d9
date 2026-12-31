@@ -40,12 +40,11 @@ void Convert(const RVtx& v, DVtx* o, bool flipY, const TmuParams& p) {
     o->st0[3] = 0;
     o->st1[0] = p.ownSt1 ? v.sow[1] : v.sow[0];
     o->st1[1] = p.ownSt1 ? v.tow[1] : v.tow[0];
-    o->st1[2] = p.ownW1 ? v.oowt[1] : v.oow;
+    o->st1[2] = p.ownW1 ? v.oowt[1] : q0;
     o->st1[3] = 0;
     o->misc[0] = v.fog;
-    o->misc[1] = std::clamp(v.ooz / 65535.0f, 0.0f, 1.0f);
-    o->misc[2] = v.oow;
-    o->misc[3] = v.ooz;
+    o->misc[1] = v.oow;
+    o->misc[2] = v.ooz;
 }
 
 }  // namespace

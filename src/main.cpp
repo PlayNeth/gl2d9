@@ -4,6 +4,7 @@
 
 namespace gl2d9 {
 CRITICAL_SECTION g_lock;
+Turns g_turns;
 }  // namespace gl2d9
 
 using namespace gl2d9;

@@ -18,10 +18,10 @@ struct DVtx {  // what Direct3D draws: pre-transformed, every attribute in a tex
     float col[4];   // iterated RGBA, 0..255
     float st0[4];   // TMU0 s/w, t/w, 1/w
     float st1[4];   // TMU1
-    float misc[4];  // fog, Z (0..1), the FBI's 1/w, Z (Glide's, 0..65535)
+    float misc[3];  // the fog coordinate, the FBI's 1/w, Z (Glide's, 0..65535)
 };
 const DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_TEX4 | D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE4(1) |
-                   D3DFVF_TEXCOORDSIZE4(2) | D3DFVF_TEXCOORDSIZE4(3);
+                   D3DFVF_TEXCOORDSIZE4(2) | D3DFVF_TEXCOORDSIZE3(3);
 
 struct TexKey {
     int tmu, format, lodMin, lodMax, aspect;
@@ -46,8 +46,22 @@ struct TexKeyHash {
         return h;
     }
 };
+// A texture the CPU writes and the GPU draws with. A Direct3D 9 device has managed textures for
+// that. A 9Ex one has none: there the CPU writes a copy in system memory, and Send has Direct3D
+// bring it to the one drawn with, without waiting for draws still using what that held (which is
+// what a managed texture does itself). (As dd2d9's.)
+struct KeptTexture {
+    IDirect3DTexture9* tex = nullptr;      // what the GPU draws with
+    IDirect3DTexture9* written = nullptr;  // 9Ex: the copy the CPU writes
+    explicit operator bool() const { return tex != nullptr; }
+    IDirect3DTexture9* Written() const { return written ? written : tex; }
+    bool Make(int w, int h, int levels);  // (D3DFMT_A8R8G8B8; holding nothing still where it fails)
+    bool Send() const;                    // after writing it (UnlockRect)
+    void Release();
+};
 struct TexEntry {
-    IDirect3DTexture9* tex = nullptr;
+    KeptTexture tex;
+    bool current = false;  // the GPU has what it was last decoded into (gen is of that)
     unsigned gen = 0;
     unsigned lastUse = 0;
     FxU32 spanStart = 0;
@@ -57,7 +71,7 @@ struct TexEntry {
 };
 // A Direct3D texture no longer needed, kept for the next of its size.
 struct SpareTex {
-    IDirect3DTexture9* tex;
+    KeptTexture tex;
     int w, h, levels;
     size_t bytes;
 };
@@ -85,8 +99,10 @@ struct Renderer {
     bool fenceSent[2] = {};
     int fence = 0;
     int64_t fencedAt = 0;
-    bool ex = false;       // a Direct3D 9Ex device (where Windows refused a 9 one)
-    DWORD anisoLimit = 0;  // anisotropy= within what the GPU can (0: not known yet; 1: none)
+    bool ex = false;            // a Direct3D 9Ex device (d3d9ex=on, or where Windows refused a 9 one)
+    HRESULT exPresents = S_OK;  // its Present's last answer, of those it goes on with
+    int failedPresents = 0;     // in a row
+    DWORD anisoLimit = 0;       // anisotropy= within what the GPU can (0: not known yet; 1: none)
     // What is presented: a back buffer the size of the game window's client area, shown whole
     // in it, as capture and overlay tools (OBS, Steam, RTSS) expect of a windowed Direct3D 9
     // game: they hook Present and read or draw on the render target, the window swap chain
@@ -112,7 +128,7 @@ struct Renderer {
     bool inScene = false;                  // BeginDraw
     IDirect3DSurface9* depth = nullptr;
     IDirect3DTexture9* depthTex = nullptr;  // the depth buffer as an INTZ texture (readable), where there is one
-    IDirect3DTexture9* fogTex = nullptr;
+    KeptTexture fogTex;
     FxU8 fogLoaded[GR_FOG_TABLE_SIZE] = {};
     bool fogValid = false;
     IDirect3DPixelShader9* presentPs = nullptr;
@@ -160,21 +176,24 @@ struct Renderer {
     IDirect3DTexture9* auxRead = nullptr;  // the depth buffer read into floats
     IDirect3DSurface9* auxReadback = nullptr;
     std::unordered_map<uint64_t, IDirect3DPixelShader9*> lfbShaders;
-    // Reads at the game's resolution (the frame shrunk on the GPU first when scaled), and the
-    // last one kept: a game locking the frame buffer again with nothing drawn between (a
-    // read per lock, several per frame) gets it without waiting for the GPU.
+    // Reads at the game's resolution (the frame shrunk on the GPU first when scaled), the last one
+    // of each buffer kept: a game locking the frame buffer again with nothing drawn between (a
+    // read per lock, several per frame) gets it without waiting for the GPU, and so does one that
+    // writes its whole picture through locks (a movie, a menu): what it writes is put in the kept
+    // pixels too.
     IDirect3DSurface9* readSmall = nullptr;     // render target, the game's size (scale > 1)
     IDirect3DSurface9* readSmallSys = nullptr;  // its system-memory copy
-    unsigned gen = 1;                           // counts changes to the targets (Dirty)
-    unsigned readGen = 0, auxGen = 0;           // the gen of the reads kept (0: none)
-    IDirect3DSurface9* readSurf = nullptr;      // the target the color read is of
-    std::vector<FxU32> readCache;
+    struct {
+        bool valid = false;  // still what the buffer holds
+        std::vector<FxU32> px;
+    } kept[2];  // of the front and the back buffer
+    bool auxValid = false;
     std::vector<FxU16> auxCache;
 };
 extern Renderer g_r;
 
 // Something drew into the targets (or they were made again): the reads kept are stale.
-inline void Dirty() { g_r.gen = g_r.gen + 1 ? g_r.gen + 1 : 1; }
+inline void Dirty() { g_r.kept[0].valid = g_r.kept[1].valid = g_r.auxValid = false; }
 
 // A Direct3D object let go of, where there is one.
 template <class T>
@@ -202,9 +221,6 @@ constexpr size_t kTextureBudget = 96u << 20;
 // The device (render.cpp).
 D3DPRESENT_PARAMETERS Params();
 SIZE PresentSize();
-D3DPOOL TexturePool();
-DWORD TextureUsage();
-DWORD RewriteLock();
 bool ResetDevice(const char* why);
 bool DeviceUsable();
 

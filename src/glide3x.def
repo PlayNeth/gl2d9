@@ -19,6 +19,7 @@ EXPORTS
     _grAlphaTestReferenceValue@4 = grAlphaTestReferenceValue@4
     _grBufferClear@12 = grBufferClear@12
     _grBufferSwap@4 = grBufferSwap@4
+    _grCheckForRoom@4 = grCheckForRoom@4
     _grChromakeyMode@4 = grChromakeyMode@4
     _grChromakeyValue@4 = grChromakeyValue@4
     _grClipWindow@16 = grClipWindow@16
@@ -102,6 +103,7 @@ EXPORTS
     _grViewport@16 = grViewport@16
     _gu3dfGetInfo@8 = gu3dfGetInfo@8
     _gu3dfLoad@8 = gu3dfLoad@8
+    _guEncodeRLE16@16 = guEncodeRLE16@16
     _guFogGenerateExp2@8 = guFogGenerateExp2@8
     _guFogGenerateExp@8 = guFogGenerateExp@8
     _guFogGenerateLinear@12 = guFogGenerateLinear@12

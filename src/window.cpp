@@ -206,10 +206,9 @@ void Activate(bool active) {
     char fg[128];
     if (!active && !g_w.suspended) {
         DescribeForeground(fg, sizeof(fg));
-        GL_LOG("focus lost: %s%s (foreground: %s)", g_switched ? "desktop mode restored, " : "",
+        GL_LOG("focus lost: %s%s (foreground: %s)", g_switched ? "the desktop's mode, " : "",
                OnWine() ? "not topmost (Wine: not minimized)" : "minimizing", fg);
         g_w.suspended = true;
-        RestoreMode();
         if (!OnWine()) PlaceWindow(HWND_NOTOPMOST, RECT{}, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         // Minimized once Windows has finished moving the focus, not inside WM_ACTIVATEAPP: a
         // minimize there (SW_MINIMIZE, which activates the next window) made a second switch
@@ -222,8 +221,14 @@ void Activate(bool active) {
         // restoring it only once the game had the focus again (Nerf Arena Blast: switching
         // back and forth until the game showed, Wine's minimized caption on black). The window
         // manager hides a window on another workspace and stacks the one in front.
-        if (!OnWine()) {
-            if (!ShowMsg() || !PostMessageW(h, ShowMsg(), kMinimize, 0)) ShowWindowAsync(h, SW_SHOWMINNOACTIVE);
+        // The desktop's mode is restored once it is minimized (the handler too): that can take a
+        // quarter of a second and more, and a game that takes the foreground back while its window
+        // isn't minimized did so meanwhile (NFS 3 with dd2d9).
+        if (OnWine()) {
+            RestoreMode();
+        } else if (!ShowMsg() || !PostMessageW(h, ShowMsg(), kMinimize, 0)) {
+            ShowWindowAsync(h, SW_SHOWMINNOACTIVE);
+            RestoreMode();
         }
     } else if (active && g_w.suspended && g_board.open) {
         DescribeForeground(fg, sizeof(fg));

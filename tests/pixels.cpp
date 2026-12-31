@@ -173,6 +173,35 @@ void Differences() {
         }
 }
 
+void PutRgb() {
+    for (size_t n = 0; n <= 40; n++)
+        for (int masked = 0; masked < 2; masked++) {
+            std::vector<uint32_t> in(n + 1), out(n + 1), want;
+            std::vector<uint8_t> mask(n + 1);
+            for (size_t i = 0; i <= n; i++)
+                in[i] = Random(), out[i] = Random(), mask[i] = uint8_t(Random() & 1 ? Random() | 1 : 0);
+            want = out;
+            for (size_t i = 0; i < n; i++)
+                if (!masked || mask[i]) want[i] = (out[i] & 0xFF000000u) | (in[i] & 0xFFFFFFu);
+            pix::RowPutRgb(in.data(), masked ? mask.data() : nullptr, out.data(), n);
+            Check(out == want, "colours put", masked, int(n));
+        }
+}
+
+void AlphasAndMasks() {
+    for (size_t n = 0; n <= 70; n++) {
+        std::vector<uint32_t> in(n + 1);
+        std::vector<uint16_t> out(n + 1, 0xBEEF);
+        std::vector<uint8_t> mask(n + 1, 1);
+        size_t ones = 0;
+        for (size_t i = 0; i < n; i++) in[i] = Random(), mask[i] = Random() & 1, ones += mask[i];
+        pix::RowAlpha(in.data(), out.data(), n);
+        for (size_t i = 0; i < n; i++) Check(out[i] == in[i] >> 24, "alphas", int(i), out[i]);
+        Check(out[n] == 0xBEEF, "alphas past the end", int(n));
+        Check(pix::CountMask(mask.data(), n) == ones, "mask counted", int(n));
+    }
+}
+
 // SwapPacer against a display that takes one queued frame a refresh and has a present wait once
 // `depth` are queued, a game drawing `rate` frames a refresh with a long one now and then: the game
 // keeps its own rate, and hardly a refresh is without a new frame.
@@ -215,6 +244,8 @@ int main() {
     Texels();
     Depths();
     Differences();
+    PutRgb();
+    AlphasAndMasks();
     Pacing();
     printf(g_failed ? "%d checks failed\n" : "all pixel conversions right, and the pacing\n", g_failed);
     return g_failed != 0;

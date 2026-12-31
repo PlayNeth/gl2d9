@@ -208,11 +208,26 @@ bool Present() {
                 "held");
         logged = true;
     }
-    if (hr == D3DERR_DEVICEREMOVED || hr == D3DERR_DEVICEHUNG || hr == D3DERR_DRIVERINTERNALERROR) {
+    // (9Ex: the display mode changed, the window covered: it goes on presenting. Told as it changes.)
+    if (g_r.ex && SUCCEEDED(hr) && hr != g_r.exPresents) {
+        g_r.exPresents = hr;
+        GL_LOG("9Ex: Present answers %s", hr == S_PRESENT_OCCLUDED       ? "S_PRESENT_OCCLUDED"
+                                          : hr == S_PRESENT_MODE_CHANGED ? "S_PRESENT_MODE_CHANGED"
+                                                                         : "S_OK");
+    }
+    if (hr == D3DERR_DEVICEREMOVED || hr == D3DERR_DEVICEHUNG || hr == D3DERR_DRIVERINTERNALERROR ||
+        (g_r.ex && hr == D3DERR_DEVICELOST)) {
         GL_LOG("device: Present: 0x%08lx: made anew", static_cast<unsigned long>(hr));
         g_r.remake = true;
     }
-    return SUCCEEDED(hr);
+    // (Any other failure that goes on, out of video memory, say, would leave nothing shown for good.)
+    g_r.failedPresents = SUCCEEDED(hr) ? 0 : g_r.failedPresents + 1;
+    if (g_r.ex && g_r.failedPresents >= 60 && !g_r.remake) {
+        GL_LOG("device: Present fails time after time (0x%08lx): made anew", static_cast<unsigned long>(hr));
+        g_r.remake = true;
+    }
+    // A covered window's Present doesn't wait where there is no compositor: as if not shown, the swap does.
+    return SUCCEEDED(hr) && (g_r.compositor || hr != S_PRESENT_OCCLUDED);
 }
 
 bool RenderPacedByCompositor() { return g_r.dev && g_r.compositor && !g_r.defaultInterval; }
@@ -223,6 +238,7 @@ bool RenderSwap(int interval) {
     if (!DeviceUsable()) return false;
     std::swap(g_r.color[0], g_r.color[1]);
     std::swap(g_r.colorSurf[0], g_r.colorSurf[1]);
+    std::swap(g_r.kept[0], g_r.kept[1]);
     g_r.batchState = false;
     if (Unsynced(interval) != g_r.unsynced) {
         g_r.unsynced = !g_r.unsynced;

@@ -3,6 +3,7 @@ EXPORTS
     _ConvertAndDownloadRle@64 = ConvertAndDownloadRle@64
     __pciFetchRegister@16 = _pciFetchRegister@16
     __pciUpdateRegister@20 = _pciUpdateRegister@20
+    _gdbg_init@0 = gdbg_init@0
     _grAADrawLine@8 = grAADrawLine@8
     _grAADrawPoint@4 = grAADrawPoint@4
     _grAADrawPolygon@12 = grAADrawPolygon@12

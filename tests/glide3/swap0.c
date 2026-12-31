@@ -4,7 +4,7 @@
 /* grBufferSwap(0): a Voodoo swapped at once, whatever the display. Triangles and swaps for three
    seconds, once it has settled; then a last frame, which must be the one on the screen.
    Right: more frames than the display's refreshes (with a display that makes presents wait too:
-   dd2d9's dfshim.dll as d3d9.dll, DFSHIM=fifo, d3d9=game); the last frame shown. */
+   lossshim.dll as d3d9.dll, SHIM=fifo, d3d9=game); the last frame shown. */
 typedef struct { float x, y; } V;
 static void Frame(FxU32 colour) {
   V a = {0, 0}, b = {1280, 0}, c = {0, 960};

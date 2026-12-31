@@ -3,6 +3,7 @@
 // register bits that select them and compiled once per combination (d3dcompiler,
 // shadercache.cpp).
 #include "shaderint.h"
+#include "texmem.h"
 
 #include <string>
 
@@ -57,12 +58,32 @@ bool UsesOther(FxU32 m) {
     const FxU32 tc = (m & SST_TC_MSELECT) >> SST_TC_MSELECT_SHIFT, ta = (m & SST_TCA_MSELECT) >> SST_TCA_MSELECT_SHIFT;
     return !(m & SST_TC_ZERO_OTHER) || !(m & SST_TCA_ZERO_OTHER) || tc == 2 || ta == 2;
 }
+// Whether a factor of it is the LOD's fraction.
+bool UsesLodFraction(FxU32 m) {
+    return (m & SST_TC_MSELECT) >> SST_TC_MSELECT_SHIFT == 5 || (m & SST_TCA_MSELECT) >> SST_TCA_MSELECT_SHIFT == 5;
+}
 // Whether it reads its own texel (otherwise its texture needn't be sampled).
 bool UsesLocal(FxU32 m) {
     const FxU32 tc = (m & SST_TC_MSELECT) >> SST_TC_MSELECT_SHIFT, ta = (m & SST_TCA_MSELECT) >> SST_TCA_MSELECT_SHIFT;
     return (m & (SST_TC_SUB_CLOCAL | SST_TC_ADD_CLOCAL | SST_TC_ADD_ALOCAL | SST_TCA_SUB_CLOCAL | SST_TCA_ADD_CLOCAL |
                  SST_TCA_ADD_ALOCAL)) ||
            tc == 1 || tc == 3 || ta == 1 || ta == 3;
+}
+
+// A TMU's bits of the key.
+FxU32 TmuKey(const TmuRegs& t) {
+    FxU32 m = t.textureMode & (SST_TCOMBINE | SST_TACOMBINE);
+    if (UsesLodFraction(m)) m |= t.textureMode & SST_TRILINEAR;
+    if (!UsesLocal(m)) return m;
+    int lodMin, lodMax;
+    LodRange(t.tLOD, &lodMin, &lodMax);
+    // A minifying filter that isn't the magnifying one: Direct3D would go on magnifying for the half level
+    // its own choice of a level is shifted by (ApplySampler).
+    const FxU32 filters = t.textureMode & (SST_TMINFILTER | SST_TMAGFILTER);
+    const bool differ = filters == SST_TMINFILTER || filters == SST_TMAGFILTER;
+    if (t.tLOD & SST_LOD_TSPLIT) m |= SPLIT_LEVELS | PICK_LEVEL;
+    else if (differ && lodMax > lodMin && !(t.textureMode & (SST_TRILINEAR | SST_TLODDITHER))) m |= PICK_LEVEL;
+    return m;
 }
 
 }  // namespace
@@ -140,9 +161,10 @@ std::string Generate(const ShaderKey& k) {
     s += "float4 chromaKey : register(c3);\nfloat4 texScale0 : register(c4);\nfloat4 texScale1 : register(c5);\n";
     s += "float4 detailK0 : register(c6);\nfloat4 detailK1 : register(c7);\nfloat4 delta0 : register(c8);\n";
     s += "float4 stipple : register(c9);\nfloat4 target : register(c10);\nfloat4 depthK : register(c11);\n";
+    s += "float4 lodK0 : register(c12);\nfloat4 lodK1 : register(c13);\n";
     s += "sampler2D dstTex : register(s3);\n";
-    if (k.stipple == 2) s += "sampler2D stipTab : register(s4);\nfloat4 stipRows : register(c12);\n";
-    s += "struct In { float4 col : TEXCOORD0; float4 st0 : TEXCOORD1; float4 st1 : TEXCOORD2; float4 misc : TEXCOORD3; "
+    if (k.stipple == 2) s += "sampler2D stipTab : register(s4);\nfloat4 stipRows : register(c14);\n";
+    s += "struct In { float4 col : TEXCOORD0; float4 st0 : TEXCOORD1; float4 st1 : TEXCOORD2; float3 misc : TEXCOORD3; "
          "};\n";
     s += "struct Out { float4 c : COLOR; float z : DEPTH; };\n";
     const bool depthOut = k.depthConst || k.depthOut;
@@ -176,7 +198,7 @@ std::string Generate(const ShaderKey& k) {
     // Iterated color (RGBAZ_CLAMP: clamped); the constant one of ITRGB_DELTA0 replaces it.
     if (k.delta0) s += "  float4 it = float4(saturate(delta0.rgb), saturate(i.col.a / 255));\n";
     else s += "  float4 it = saturate(i.col / 255);\n";
-    s += "  float itz = saturate(i.misc.y);\n";  // iterated Z (top bits), 0..1
+    s += "  float itz = floor(clamp(i.misc.z, 0, 65535) / 256);\n";  // iterated Z: its top 8 bits, 0 to 255
     s += "  float4 texel = 0;\n";
     if (texturing) {
         const int n = k.tmus;
@@ -187,14 +209,30 @@ std::string Generate(const ShaderKey& k) {
             const std::string T = std::to_string(t);
             const std::string st = t == 0 ? "i.st0" : "i.st1";
             s += "  float2 uv" + T + " = " + st + ".xy / " + st + ".z * texScale" + T + ".xy;\n";
-            if (ShaderUsesTexture(k, t)) s += "  float4 l" + T + " = tex2D(tex" + T + ", uv" + T + ");\n";
-            else s += "  float4 l" + T + " = 0;\n";
-            // LOD (in levels of the 256-texel space) for the detail and LOD-fraction factors.
+            // The LOD, in levels of the 256-texel space: biased, within the texture's (lodK). (A hair more:
+            // a whole one, texels and pixels in step, mustn't come out just below itself.)
             s += "  float2 dx" + T + " = ddx(uv" + T + " * texScale" + T + ".zw), dy" + T + " = ddy(uv" + T +
                  " * texScale" + T + ".zw);\n";
-            s += "  float lod" + T + " = 0.5 * log2(max(dot(dx" + T + ", dx" + T + "), dot(dy" + T + ", dy" + T +
-                 ")) + 1e-10);\n";
+            s += "  float lod" + T + " = clamp(0.5 * log2(max(dot(dx" + T + ", dx" + T + "), dot(dy" + T + ", dy" + T +
+                 ")) + 1e-10) + 0.002 + lodK" + T + ".x, lodK" + T + ".y, lodK" + T + ".z);\n";
             s += "  float lodfrac" + T + " = frac(lod" + T + ");\n";
+            s += "  float whole" + T + " = floor(lod" + T + "), odd" + T + " = fmod(whole" + T + ", 2);\n";
+            // With trilinear on, the LOD fraction counts the other way on odd levels: with the even levels in
+            // one TMU and the odd ones in the other, the same combine blends each with the next.
+            if (m & SST_TRILINEAR) s += "  if (odd" + T + " > 0.5) lodfrac" + T + " = 1 - lodfrac" + T + ";\n";
+            if (!ShaderUsesTexture(k, t)) {
+                s += "  float4 l" + T + " = 0;\n";
+            } else if (!ShaderPicksLevel(k, t)) {
+                s += "  float4 l" + T + " = tex2D(tex" + T + ", uv" + T + ");\n";
+            } else {
+                // A level of the other parity isn't in the TMU's memory: the next smaller one.
+                if (m & SPLIT_LEVELS)
+                    s += "  whole" + T + " = min(whole" + T + " + abs(odd" + T + " - lodK" + T + ".w), lodK" + T +
+                         ".z);\n";
+                // (Past the largest level's own LOD the texel is minified: a little more than that level's 0.)
+                s += "  float4 l" + T + " = tex2Dlod(tex" + T + ", float4(uv" + T + ", 0, whole" + T + " - lodK" + T +
+                     ".y + 0.01 * (lod" + T + " > lodK" + T + ".y)));\n";
+            }
             // Detail: (bias - lod) << scale, at most detail max.
             s += "  float detail" + T + " = min(detailK" + T + ".z, saturate((detailK" + T + ".x - lod" + T +
                  ") * detailK" + T + ".y));\n";
@@ -211,8 +249,18 @@ std::string Generate(const ShaderKey& k) {
     const FxU32 rgbSel = (p & SST_RGBSELECT) >> SST_RGBSELECT_SHIFT, aSel = (p & SST_ASELECT) >> SST_ASELECT_SHIFT;
     const FxU32 aLocSel = (p & SST_ALOCALSELECT) >> SST_ALOCALSELECT_SHIFT;
     s += std::string("  float3 co = ") + (rgbSel == 0 ? "it.rgb" : rgbSel == 1 ? "texel.rgb" : "color1.rgb") + ";\n";
-    s += std::string("  float al = ") + (aLocSel == 0 ? "it.a" : aLocSel == 1 ? "color0.a" : "itz") + ";\n";
-    s += std::string("  float ao = ") + (aSel == 0 ? "it.a" : aSel == 1 ? "texel.a" : "color1.a") + ";\n";
+    // The alphas as the chip has them, whole numbers from 0 to 255 (ali, aoi), and as parts of one.
+    const char* const itAlpha = "floor(it.a * 255 + 1e-3)";
+    s += std::string("  float ali = ") +
+         (aLocSel == 0   ? itAlpha
+          : aLocSel == 1 ? "round(color0.a * 255)"
+                         : "itz") +
+         ", al = ali / 255;\n";
+    s += std::string("  float aoi = ") +
+         (aSel == 0   ? itAlpha
+          : aSel == 1 ? "round(texel.a * 255)"
+                      : "round(color1.a * 255)") +
+         ", ao = aoi / 255;\n";
     if (k.chromaKey) s += "  if (all(abs(co - chromaKey.rgb) < 0.5 / 255)) discard;\n";
     auto ccFactor = [&](FxU32 sel) -> std::string {
         switch (sel) {
@@ -225,30 +273,27 @@ std::string Generate(const ShaderKey& k) {
         default: return "0";
         }
     };
-    auto caFactor = [&](FxU32 sel) -> std::string {
-        switch (sel) {
-        case 0: return "0";
-        case 1: return "al";
-        case 2: return "ao";
-        case 3: return "al";
-        case 4: return "texel.a";
-        default: return "0";
-        }
+    // (Its factor's: whole numbers too.)
+    auto caFactor = [&](FxU32 sel) -> const char* {
+        return sel == 1 || sel == 3 ? "ali" : sel == 2 ? "aoi" : sel == 4 ? "round(texel.a * 255)" : "0";
     };
     s += "  float3 c = " +
          Unit("co", "cl", "al.xxx", ccFactor((p & SST_CC_MSELECT) >> SST_CC_MSELECT_SHIFT), p & SST_CC_ZERO_OTHER,
               p & SST_CC_SUB_CLOCAL, p & SST_CC_REVERSE_BLEND, p & SST_CC_ADD_CLOCAL, p & SST_CC_ADD_ALOCAL,
               p & SST_CC_INVERT_OUTPUT) +
          ";\n";
-    // The Voodoo's combined alpha is an 8-bit integer, the fraction dropped and then inverted
-    // (MAME's CLAMPED_ARGB, then ~a): ai. The alpha test compares it with the reference as
-    // integers, here (Direct3D's compares a float with its own reference / 255: equality
-    // isn't exact); blending takes it as ai / 255.
-    s +=
-        "  float ai = floor(" +
-        Unit("ao", "al", "al", caFactor((p & SST_CCA_MSELECT) >> SST_CCA_MSELECT_SHIFT), p & SST_CCA_ZERO_OTHER,
-             p & SST_CCA_SUB_CLOCAL, p & SST_CCA_REVERSE_BLEND, p & SST_CCA_ADD_CLOCAL, p & SST_CCA_ADD_ALOCAL, false) +
-        " * 255 + 1e-3);\n";
+    // The combined alpha, exactly as the chip's whole numbers give it (MAME's): the factor, 255 less it unless
+    // reverse_blend, and one, over 256, the fraction dropped; clamped, then inverted. The alpha test
+    // compares it with the reference as integers, here (Direct3D's compares a float with its own reference
+    // / 255: equality isn't exact); blending takes it as ai / 255.
+    {
+        std::string v = (p & SST_CCA_ZERO_OTHER) ? "0" : "aoi";
+        if (p & SST_CCA_SUB_CLOCAL) v = "(" + v + " - ali)";
+        const std::string f = caFactor((p & SST_CCA_MSELECT) >> SST_CCA_MSELECT_SHIFT);
+        v = "floor(" + v + " * (" + ((p & SST_CCA_REVERSE_BLEND) ? f + " + 1" : "256 - " + f) + ") / 256)";
+        if (p & (SST_CCA_ADD_CLOCAL | SST_CCA_ADD_ALOCAL)) v += " + ali";
+        s += "  float ai = clamp(" + v + ", 0, 255);\n";
+    }
     if (p & SST_CCA_INVERT_OUTPUT) s += "  ai = 255 - ai;\n";
     s += "  float a = ai / 255;\n";
     const bool fullBlend = (k.blend & SST_RGBDSTFACT) != 0;  // (blended here: PREFOG_COLOR, BlendInShader)
@@ -256,7 +301,7 @@ std::string Generate(const ShaderKey& k) {
     if (fullBlend) s += "  float3 prefog = c;\n";
     // The 64-entry table over w (Glide's guFogTableIndexToW: entry i at 2^(3+(i>>2)) /
     // (8-(i&3))): w = 2^k * r, r in [1,2), index 4k + 8 - 8/r.
-    s += FogCode(k.fogMode, "it.a", "itz",
+    s += FogCode(k.fogMode, "it.a", "itz / 255",
                  "  float w = 1 / max(i.misc.x, 1e-20);\n"
                  "  float k = floor(log2(max(w, 1)));\n"
                  "  float r = max(w, 1) / exp2(k);\n"
@@ -271,14 +316,14 @@ std::string Generate(const ShaderKey& k) {
         // 12 bits after its leading one, inverted, plus one. Then the bias, and clamped. It goes
         // to the depth buffer as is (ClearDepth): coplanar passes tie as they did on the chip.
         if (k.depthOut & DEPTH_W) {
-            s += "  float oow = i.misc.z;\n";
+            s += "  float oow = i.misc.y;\n";
             s += "  float e = clamp(floor(-log2(max(oow, 1.0 / 65536))), 0, 15);\n";
             s += "  float f = oow * exp2(e + 1);\n";  // in [1, 2) when e is the leading zero count
             s += "  if (f >= 2) { e -= 1; f *= 0.5; }\n  if (f < 1) { e += 1; f *= 2; }\n";
             s += "  float dv = min(e * 4096 + 4095 - floor((f - 1) * 4096) + 1, 65535);\n";
             s += "  dv = oow >= 1 ? 0 : (oow < 1.0 / 65536 ? 65535 : dv);\n";
         } else {
-            s += "  float dv = clamp(floor(i.misc.w), 0, 65535);\n";
+            s += "  float dv = clamp(floor(i.misc.z), 0, 65535);\n";
         }
         if (k.depthOut & DEPTH_BIAS) s += "  dv = clamp(dv + depthK.y, 0, 65535);\n";
         // overlaybias (dd2d9's): pulled forward N steps and the depth's change over a pixel
@@ -326,11 +371,11 @@ ShaderKey MakeShaderKey(const GlideState& st, int numTmu) {
         k.blend = r.alphaMode & (SST_ENALPHAFUNC | SST_ALPHAFUNC);  // the alpha test alone, in the shader
     }
     if (r.fbzColorPath & SST_ENTEXTUREMAP) {
-        const FxU32 m0 = r.tmu[0].textureMode & kTmuModeKeyBits;
+        const FxU32 m0 = TmuKey(r.tmu[0]);
         k.tmuMode[0] = m0;
         k.tmus = 1;
         if (numTmu > 1 && UsesOther(m0)) {
-            k.tmuMode[1] = r.tmu[1].textureMode & kTmuModeKeyBits;
+            k.tmuMode[1] = TmuKey(r.tmu[1]);
             k.tmus = 2;
         }
     }
@@ -366,5 +411,6 @@ bool BlendInShader(const Regs& r) {
 
 // (The detail and LOD fraction factors need only the coordinates' derivatives, not the texel.)
 bool ShaderUsesTexture(const ShaderKey& k, int tmu) { return tmu < k.tmus && UsesLocal(k.tmuMode[tmu]); }
+bool ShaderPicksLevel(const ShaderKey& k, int tmu) { return (k.tmuMode[tmu] & PICK_LEVEL) != 0; }
 
 }  // namespace gl2d9

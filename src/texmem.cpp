@@ -291,20 +291,22 @@ inline FxU32 Texel(int format, FxU32 v, const FxU32* pal, const Ncc* ncc) {
 
 }  // namespace
 
+void LodRange(FxU32 tLOD, int* lodMin, int* lodMax) {
+    *lodMin = std::min(8, int(((tLOD & SST_LODMIN) >> SST_LODMIN_SHIFT) >> 2));
+    *lodMax = std::max(*lodMin, std::min(8, int(((tLOD & SST_LODMAX) >> SST_LODMAX_SHIFT) >> 2)));
+}
+
 bool DescribeTexture(GrChipID_t tmu, const TmuRegs& r, TexDesc* d) {
     const FxU32 tl = r.tLOD;
     d->tmu = tmu;
     d->format = int((r.textureMode & SST_TFORMAT) >> SST_TFORMAT_SHIFT);
     d->base = r.texBaseAddr << 3;  // (may have wrapped below 0: the level offsets bring it back)
-    // LOD range of the 4.2 fields (whole LODs: Glide writes whole ones), largest first.
-    d->lodMin = std::min(8, int(((tl & SST_LODMIN) >> SST_LODMIN_SHIFT) >> 2));
-    d->lodMax = std::min(8, int(((tl & SST_LODMAX) >> SST_LODMAX_SHIFT) >> 2));
-    if (d->lodMax < d->lodMin) d->lodMax = d->lodMin;
+    LodRange(tl, &d->lodMin, &d->lodMax);
     const int asp = int((tl & SST_LOD_ASPECT) >> SST_LOD_ASPECT_SHIFT);
     // Back to a Glide 2 aspect: S wider = 8x1 (3) .. 2x1 (1); else 1x1 .. 1x8.
     d->aspect = (tl & SST_LOD_S_IS_WIDER) ? GR_ASPECT_1x1 - asp : GR_ASPECT_1x1 + asp;
     d->tsplit = (tl & SST_LOD_TSPLIT) != 0;
-    d->odd = (tl & SST_LOD_ODD) != 0;
+    d->odd = d->tsplit && (tl & SST_LOD_ODD);
     d->nccTable = (r.textureMode & SST_TNCCSELECT) ? 1 : 0;
     if (d->format == GR_TEXFMT_P_8 || d->format == GR_TEXFMT_P_8_6666 || d->format == GR_TEXFMT_AP_88)
         d->tableHash = g_board.paletteHash[tmu];
@@ -325,7 +327,9 @@ bool DescribeTexture(GrChipID_t tmu, const TmuRegs& r, TexDesc* d) {
     const int bpp = d->format >= GR_TEXFMT_16BIT ? 2 : 1;
     d->spanStart = ~0u;
     d->spanEnd = 0;
-    for (int lod = d->lodMin; lod <= d->lodMax; lod++) {
+    // (A lone level that a split texture doesn't hold is drawn from the next smaller one.)
+    const bool next = d->tsplit && d->lodMin == d->lodMax && ((d->lodMin & 1) != 0) != d->odd;
+    for (int lod = d->lodMin; lod <= std::min(d->lodMax + (next ? 1 : 0), int(GR_LOD_1)); lod++) {
         int lw, lh;
         LevelSize(lod, d->aspect, &lw, &lh);
         const FxU32 a = DescLevelAddress(*d, lod);

@@ -96,9 +96,8 @@ GrMipMapId_t GuTexAllocateMemory(GrChipID_t tmu, FxU8 oddEven, int width, int he
     m.valid = FXTRUE;
     m.width = width;
     m.height = height;
-    // (3dfx's sets tLOD's split bits again here for trilinear: Rebuild has set them, as its
-    // _gr_evenOdd_xlate_table does.)
     Rebuild(m);
+    if (trilinear && (oddEven & GR_MIPMAPLEVELMASK_ODD)) m.tLOD |= SST_LOD_ODD;  // (both parities too, as 3dfx's)
     return id;
 }
 

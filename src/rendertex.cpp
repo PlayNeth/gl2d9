@@ -8,11 +8,28 @@
 
 namespace gl2d9 {
 
+bool KeptTexture::Make(int w, int h, int levels) {
+    auto make = [&](D3DPOOL pool, IDirect3DTexture9** t) {
+        if (SUCCEEDED(g_r.dev->CreateTexture(w, h, levels, 0, D3DFMT_A8R8G8B8, pool, t, nullptr))) return true;
+        *t = nullptr;
+        return false;
+    };
+    if (!make(g_r.ex ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED, &tex)) return false;
+    if (g_r.ex && !make(D3DPOOL_SYSTEMMEM, &written)) Release();
+    return tex != nullptr;
+}
+
+bool KeptTexture::Send() const { return !written || SUCCEEDED(g_r.dev->UpdateTexture(written, tex)); }
+
+void KeptTexture::Release() {
+    gl2d9::Release(tex);
+    gl2d9::Release(written);
+}
+
 void ReleaseTextures() {
-    for (auto& e : g_r.textures)
-        if (e.second.tex) e.second.tex->Release();
+    for (auto& e : g_r.textures) e.second.tex.Release();
     g_r.textures.clear();
-    for (auto& s : g_r.spares) s.tex->Release();
+    for (auto& s : g_r.spares) s.tex.Release();
     g_r.spares.clear();
     g_r.textureBytes = 0;
 }
@@ -29,7 +46,7 @@ void DropTexture(std::unordered_map<TexKey, TexEntry, TexKeyHash>::iterator it) 
             g_r.textures.erase(it);
             return;
         }
-        e.tex->Release();
+        e.tex.Release();
     }
     g_r.textureBytes -= std::min(g_r.textureBytes, e.bytes);
     g_r.textures.erase(it);
@@ -38,8 +55,8 @@ void DropTexture(std::unordered_map<TexKey, TexEntry, TexKeyHash>::iterator it) 
 }  // namespace
 
 void DropSpares() {
-    for (const SpareTex& sp : g_r.spares) {
-        sp.tex->Release();
+    for (SpareTex& sp : g_r.spares) {
+        sp.tex.Release();
         g_r.textureBytes -= std::min(g_r.textureBytes, sp.bytes);
     }
     g_r.spares.clear();
@@ -88,16 +105,17 @@ IDirect3DTexture9* BindTexture(int tmu) {
     }
     TexEntry& e = found->second;
     e.lastUse = g_r.frame;
-    if (e.tex && e.gen == gen) return e.tex;
+    if (e.current && e.gen == gen) return e.tex.tex;
     // Written since (a 4 KB page of it, maybe only by a texture beside it): decoded again
     // only if its own bytes changed.
     const TexMemory& mem = g_texMem[tmu];
     const FxU32 end = std::min<FxU32>(d.spanEnd, FxU32(mem.bytes.size()));
     const FxU8* src = mem.bytes.data() + d.spanStart;
     const size_t srcLen = end > d.spanStart ? end - d.spanStart : 0;
-    if (e.tex && e.spanStart == d.spanStart && e.source.size() == srcLen && memcmp(e.source.data(), src, srcLen) == 0) {
+    if (e.current && e.spanStart == d.spanStart && e.source.size() == srcLen &&
+        memcmp(e.source.data(), src, srcLen) == 0) {
         e.gen = gen;
-        return e.tex;
+        return e.tex.tex;
     }
     const int levels = d.lodMax - d.lodMin + 1;
     if (!e.tex) {
@@ -111,75 +129,58 @@ IDirect3DTexture9* BindTexture(int tmu) {
                 break;
             }
         }
-        if (!e.tex && FAILED(g_r.dev->CreateTexture(d.width, d.height, levels, TextureUsage(), D3DFMT_A8R8G8B8,
-                                                    TexturePool(), &e.tex, nullptr))) {
-            e.tex = nullptr;
-            return nullptr;
-        }
+        if (!e.tex && !e.tex.Make(d.width, d.height, levels)) return nullptr;
         e.w = d.width, e.h = d.height, e.levels = levels;
-        e.bytes = size_t(d.width) * d.height * 4 * 4 / 3 * 2;  // the mipmaps, twice (managed)
+        e.bytes = size_t(d.width) * d.height * 4 * 4 / 3 * 2;  // the mipmaps, twice (in system memory too)
         g_r.textureBytes += e.bytes;
     }
     // What it was decoded from, kept once it is (a decode cut short by a failed allocation,
-    // CallFailed, is done again at the next use rather than taken as current).
+    // CallFailed, or not brought to the GPU, is done again at the next use rather than taken as
+    // current).
     auto decoded = [&] {
         e.source.assign(src, src + srcLen);
         e.spanStart = d.spanStart;
         e.gen = gen;
-        return e.tex;
+        e.current = e.tex.Send();
+        return e.tex.tex;
     };
+    e.current = false;
+    IDirect3DTexture9* const to = e.tex.Written();
     if (!d.tsplit) {  // decoded straight into the texture
         for (int i = 0; i < levels; i++) {
             D3DLOCKED_RECT lr;
-            if (FAILED(e.tex->LockRect(i, &lr, nullptr, levels == 1 ? RewriteLock() : 0))) continue;
+            if (FAILED(to->LockRect(i, &lr, nullptr, 0))) continue;
             DecodeLevel(d, d.lodMin + i, static_cast<FxU32*>(lr.pBits), lr.Pitch / 4);
-            e.tex->UnlockRect(i);
+            to->UnlockRect(i);
         }
         return decoded();
     }
     // Split (two-TMU trilinear): the TMU's memory holds the levels of one parity only, and the
     // others were never written there. For a level it lacks the Voodoo takes the next smaller
-    // one (MAME's lodmask), here that one widened; for the smallest, which has none below it
-    // in the range, the one above shrunk. (A lone level of the other parity: the next smaller
-    // one decoded, as the Voodoo reads it.)
-    std::vector<std::vector<FxU32>> px(levels);
-    std::vector<int> lw(levels), lh(levels);
-    auto present = [&](int i) { return (((d.lodMin + i) & 1) != 0) == d.odd; };
+    // one (MAME's lodmask), and so does the shader (SPLIT_LEVELS): only the smallest, which has none
+    // below it in the range, is needed, the one above shrunk. (A lone level of the other parity: the
+    // next smaller one decoded, as the Voodoo reads it.)
+    auto held = [&](int lod) { return ((lod & 1) != 0) == d.odd; };
     for (int i = 0; i < levels; i++) {
-        LevelSize(d.lodMin + i, d.aspect, &lw[i], &lh[i]);
-        px[i].resize(size_t(lw[i]) * lh[i]);
-        if (present(i)) DecodeLevel(d, d.lodMin + i, px[i].data(), lw[i]);
-    }
-    // Nearest-texel resampling of one level's texels into another's size.
-    auto resample = [](const std::vector<FxU32>& src, int sw, int sh, std::vector<FxU32>& dst, int dw, int dh) {
-        for (int y = 0; y < dh; y++)
-            for (int x = 0; x < dw; x++) {
-                const int sx = std::min(sw - 1, x * sw / dw), sy = std::min(sh - 1, y * sh / dh);
-                dst[size_t(y) * dw + x] = src[size_t(sy) * sw + sx];
-            }
-    };
-    for (int i = 0; i < levels; i++) {
-        if (present(i)) continue;
-        if (i + 1 < levels) {
-            resample(px[i + 1], lw[i + 1], lh[i + 1], px[i], lw[i], lh[i]);
-        } else if (i > 0) {
-            resample(px[i - 1], lw[i - 1], lh[i - 1], px[i], lw[i], lh[i]);
-        } else if (d.lodMin < GR_LOD_1) {
-            int nw, nh;
-            LevelSize(d.lodMin + 1, d.aspect, &nw, &nh);
-            std::vector<FxU32> next(size_t(nw) * nh);
-            DecodeLevel(d, d.lodMin + 1, next.data(), nw);
-            resample(next, nw, nh, px[i], lw[i], lh[i]);
-        } else {
-            DecodeLevel(d, d.lodMin, px[i].data(), lw[i]);
-        }
-    }
-    for (int i = 0; i < levels; i++) {
+        const int lod = d.lodMin + i;
+        if (!held(lod) && i + 1 < levels) continue;
         D3DLOCKED_RECT lr;
-        if (FAILED(e.tex->LockRect(i, &lr, nullptr, levels == 1 ? RewriteLock() : 0))) continue;
-        for (int y = 0; y < lh[i]; y++)
-            memcpy(static_cast<uint8_t*>(lr.pBits) + size_t(y) * lr.Pitch, &px[i][size_t(y) * lw[i]], lw[i] * 4);
-        e.tex->UnlockRect(i);
+        if (FAILED(to->LockRect(i, &lr, nullptr, 0))) continue;
+        FxU32* const out = static_cast<FxU32*>(lr.pBits);
+        if (held(lod)) {
+            DecodeLevel(d, lod, out, lr.Pitch / 4);
+        } else {  // (each texel the nearest one of the level taken)
+            const int from = i > 0 ? lod - 1 : std::min(lod + 1, int(GR_LOD_1));
+            int w, h, sw, sh;
+            LevelSize(lod, d.aspect, &w, &h);
+            LevelSize(from, d.aspect, &sw, &sh);
+            std::vector<FxU32> px(size_t(sw) * sh);
+            DecodeLevel(d, from, px.data(), sw);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    out[size_t(y) * (lr.Pitch / 4) + x] = px[size_t(y * sh / h) * sw + x * sw / w];
+        }
+        to->UnlockRect(i);
     }
     return decoded();
 }

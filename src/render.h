@@ -14,7 +14,9 @@ struct RVtx {
     float fog;                      // what the fog table is looked up with (1/w, or Glide 3's fog coordinate)
 };
 
-bool RenderOpen(HWND hwnd);  // the device and the buffers, at g_board.screenW x screenH
+// The device and the buffers, at g_board.screenW x screenH (again: another try after one that failed, whose
+// refusals are in the log already).
+bool RenderOpen(HWND hwnd, bool again = false);
 void RenderClose();
 bool RenderReady();
 // Draws triangles (n vertices, three each), already culled and in drawing order.

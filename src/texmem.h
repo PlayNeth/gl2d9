@@ -30,6 +30,9 @@ struct TexDesc {
     int width, height;         // its largest level used
     FxU32 spanStart, spanEnd;  // the memory it occupies
 };
+// The mipmap levels in use, of the 4.2 fields (whole LODs: Glide writes whole ones): the largest (the least
+// LOD) and the smallest.
+void LodRange(FxU32 tLOD, int* lodMin, int* lodMax);
 bool DescribeTexture(GrChipID_t tmu, const TmuRegs& r, TexDesc* d);
 // A checksum of the generations of the memory pages in [start, end): changes when any is written.
 unsigned SpanGeneration(GrChipID_t tmu, FxU32 start, FxU32 end);

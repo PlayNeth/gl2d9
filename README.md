@@ -90,7 +90,8 @@ Set `log=1` in `gl2d9.ini` and start the game. `gl2d9.log` appears next to the g
 
 ### Compatibility
 
-- **Where Windows refuses a Direct3D 9 device** (a game with Windows' own DirectDraw loaded, NFS4), gl2d9 tries its own window, a smaller back buffer and then Direct3D 9Ex, and logs a diagnosis if all fail.
+- **Direct3D 9Ex first** (Windows Vista and later, Wine, DXVK; `d3d9ex`): its device survives Alt+Tab and mode changes, and Windows makes it where it refuses an ordinary one (a game with Windows' own DirectDraw loaded, NFS4). Where neither kind is made on the game's window, gl2d9 tries its own window and a smaller back buffer, and logs a diagnosis if all fail.
+- **The device comes back** when it is lost, or when the display driver restarts: textures, shaders and the fog table are made again, and the game goes on.
 - **Texture memory sized for the game:** 4 MB per TMU for Glide 2 (a Voodoo2), 16 MB for Glide 3. NFS III crashed once 4 MB filled.
 - **Unreal-engine resolution lists** (`GlideDrv.dll`) are trimmed to the modes the monitor has, with `display=switch`.
 - **The mouse cursor is hidden over the picture,** also for games that capture the mouse.
@@ -104,7 +105,7 @@ Set `log=1` in `gl2d9.ini` and start the game. `gl2d9.log` appears next to the g
 
 ## Using gl2d9 with dd2d9
 
-Many Glide games also use DirectDraw, for menus, videos or a software renderer (Need for Speed III, High Stakes, NFS4). With [dd2d9](https://github.com/PlayNeth/dd2d9) as their `ddraw.dll`, each DLL handles only its own API, and what each reports to the game is separate, as on a PC of the time with a 2D card and a Voodoo: DirectDraw's video memory and desktop on one side, the Voodoo's texture memory, TMUs and resolutions on the other. Some games need dd2d9 next to gl2d9 on Windows: with Windows' own DirectDraw loaded, Windows refuses gl2d9 an ordinary Direct3D 9 device.
+Many Glide games also use DirectDraw, for menus, videos or a software renderer (Need for Speed III, High Stakes, NFS4). With [dd2d9](https://github.com/PlayNeth/dd2d9) as their `ddraw.dll`, each DLL handles only its own API, and what each reports to the game is separate, as on a PC of the time with a 2D card and a Voodoo: DirectDraw's video memory and desktop on one side, the Voodoo's texture memory, TMUs and resolutions on the other.
 
 Recommended settings:
 
@@ -114,7 +115,7 @@ Recommended settings:
 | `stretch`, `filter` | the same in both | the same in both | Menus and race scaled alike, with no jump when the game hands over. |
 | `cpus` | `1` (its default) | `1` (its default) | Both pick the same processor. |
 | `dpiaware` | `on` (its default) | `on` (its default) | It is one setting of the whole process: whichever DLL is loaded first sets it, and both scale a window alike. |
-| `vsync`, `d3d9` | `auto`, `system` | `auto`, `system` | The defaults. |
+| `vsync`, `d3d9`, `d3d9ex` | `auto`, `system`, `on` | `auto`, `system`, `on` | The defaults. |
 | `fpslimit` | `0` | as needed | In the DLL that draws the part that runs too fast, usually the Glide 3D. |
 | `texfilter`, `anisotropy`, `overlaybias` | (for its own Direct3D) | as wanted | They act on whichever draws the 3D: for a Glide game, gl2d9. |
 | `log` | `0` | `0` | For a bug report, `1` in both: a handover problem shows as one log stopping where the other starts. |
@@ -141,7 +142,7 @@ A `[gl2d9]` section applies to every game, and a `[game.exe]` section overrides 
 | `vsync` | `auto` (the game decides, through `grBufferSwap`: 0 presents at once, as the Voodoo did; 1 and more wait for the display's refresh), `on`, `off`. Under Windows' desktop compositor gl2d9 paces the frames to the screen's refresh itself; elsewhere (Wine, no compositor) Direct3D 9's vsync does |
 | `voodoolook` | `off`; `on`: the picture dithered to 16 bits with the Voodoo's 4×4 dither |
 | `texfilter` | `game`; `linear`: point-filtered textures drawn bilinear (cut-outs keep theirs) |
-| `anisotropy` | `0` (off); `2`, `4`, `8` or `16`, on smoothly filtered textures (not on cut-outs) |
+| `anisotropy` | `0` (off); `2`, `4`, `8` or `16`, on smoothly filtered textures (not on cut-outs, nor on the pairs of textures a game blends for trilinear filtering) |
 | `overlaybias` | `1`: light maps, headlights and decals pulled forward one 16-bit depth step and a pixel's slope, without writing depth; `0` off; a number for more steps |
 | `tmumemory` | `auto` (4 MB per TMU for Glide 2, 16 MB for Glide 3); `1`–`32` MB |
 | `tmus` | `2` or `1`: texture units reported |
@@ -152,6 +153,7 @@ A `[gl2d9]` section applies to every game, and a `[game.exe]` section overrides 
 | `filterresolutions` | `on`: with `display=switch`, Unreal-engine resolution lists trimmed to the monitor's modes (scaled, every mode works and the list is left as it is); `off` |
 | `shadercache` | `on`: compiled shaders kept in `gl2d9.shaders` next to the DLL; `off` |
 | `d3d9` | `system` (Windows' own `d3d9.dll`), `game` (the one in the game's folder, such as DXVK's) |
+| `d3d9ex` | `on`: a Direct3D 9Ex device (Windows Vista and later, Wine, DXVK), which isn't lost at Alt+Tab or a change of the display mode; Direct3D 9 where there is none. `off`: Direct3D 9 |
 | `log` | `0`; `1` (info: settings, device, errors, a crash's location); `2` (every Glide call: slow) |
 | `logfile` | a path; by default `gl2d9.log` next to the game's exe |
 
@@ -170,7 +172,8 @@ A `[gl2d9]` section applies to every game, and a `[game.exe]` section overrides 
 ## Troubleshooting
 
 - **Nothing changes, and `log=1` writes no `gl2d9.log`:** the game isn't loading gl2d9. Check that the right DLL for the game is next to its exe (or, under Wine, run `install.sh` for the game's prefix).
-- **The game doesn't start on Windows, and the log says Windows refused a Direct3D 9 device:** the game has Windows' own DirectDraw loaded. Put [dd2d9](https://github.com/PlayNeth/dd2d9) next to it as `ddraw.dll`.
+- **The game doesn't start on Windows, and the log says Windows refused a Direct3D 9 device:** check that `d3d9ex` is `on`: Windows refuses an ordinary device to a game that has its own DirectDraw loaded. If it still does, put [dd2d9](https://github.com/PlayNeth/dd2d9) next to the game as `ddraw.dll`.
+- **The picture is wrong, or an overlay or recorder doesn't see the game, since 1.4.0:** try `d3d9ex=off`, and please report it.
 - **The game runs too fast, or its timing is off:** keep `cpus=1`, or set `fpslimit`.
 - **Hatched light maps, headlights or decals on the road:** raise `overlaybias`.
 - **The game crashes once it has loaded many textures:** check `tmumemory`; `auto` gives Glide 2 games a Voodoo2's 4 MB per TMU.
@@ -205,9 +208,9 @@ ninja -C build-san
 
 | Path | What |
 |---|---|
-| `src/` | The DLLs. `api2.cpp` and `api3.cpp` (the Glide 2.x / 2.1 and Glide 3 entry points), `api_common.cpp` (the entry points both have alike), `core.cpp` (what both share: opening the screen, drawing, clearing and swapping, the hardware as reported), `aa.cpp` (anti-aliasing), `state.cpp` and `voodoo.h` (Glide's state as the Voodoo's registers), `render.cpp` (the Direct3D 9 device) with `targets.cpp`, `rendertex.cpp`, `renderstate.cpp`, `draw.cpp`, `stipple.cpp`, `present.cpp`, `lateshow.cpp`, `swappacer.h` and `renderlfb.cpp` (render targets, texture cache, device state, drawing, stipple rotate mode, presenting and which frames are shown when, frame buffer reads and writes), `shader.cpp` and `shadercache.cpp` (the generated pixel shaders, compiled and cached), `texmem.cpp` (texture memory and decoding), `lfb.cpp` and `lfbformat.cpp` (the linear frame buffer and its pixel formats), `pixconv.h` (pixel rows converted with SSE2), `gu.cpp`, `gu3df.cpp`, `gutex.cpp` and `gump.cpp` (the `gu` utility library: fog tables and combines, `.3df` files, the texture manager, multipass), `window.cpp`, `hook.cpp` and `display.cpp` (the window the picture is shown in, gl2d9's procedure in its chain, monitors and display modes), `config.cpp`, `log.cpp`, `exitlog.cpp`, `cpus.cpp` and `pacing.cpp` (configuration, what the log says of it, who ends the process, the game's processors, when frames are presented). |
+| `src/` | The DLLs. `api2.cpp` and `api3.cpp` (the Glide 2.x / 2.1 and Glide 3 entry points), `api_common.cpp` (the entry points both have alike), `core.cpp` (what both share: opening the screen, drawing, clearing and swapping, the hardware as reported), `aa.cpp` (anti-aliasing), `turns.h` and `turns.cpp` (whose turn it is at the lock its threads share), `state.cpp` and `voodoo.h` (Glide's state as the Voodoo's registers), `render.cpp` (the Direct3D 9 device) with `targets.cpp`, `rendertex.cpp`, `renderstate.cpp`, `draw.cpp`, `stipple.cpp`, `present.cpp`, `lateshow.cpp`, `swappacer.h` and `renderlfb.cpp` (render targets, texture cache, device state, drawing, stipple rotate mode, presenting and which frames are shown when, frame buffer reads and writes), `shader.cpp` and `shadercache.cpp` (the generated pixel shaders, compiled and cached), `texmem.cpp` (texture memory and decoding), `lfb.cpp` and `lfbformat.cpp` (the linear frame buffer and its pixel formats), `pixconv.h` (pixel rows converted with SSE2), `gu.cpp`, `gu3df.cpp`, `gutex.cpp` and `gump.cpp` (the `gu` utility library: fog tables and combines, `.3df` files, the texture manager, multipass), `window.cpp`, `hook.cpp` and `display.cpp` (the window the picture is shown in, gl2d9's procedure in its chain, monitors and display modes), `config.cpp`, `log.cpp`, `exitlog.cpp`, `cpus.cpp` and `pacing.cpp` (configuration, what the log says of it, who ends the process, the game's processors, when frames are presented). |
 | `shared/` | What gl2d9 and [dd2d9](https://github.com/PlayNeth/dd2d9) have in common: the settings files, the log and its crashes, `cpus`, `dpiaware`, the clock and `fpslimit`. The same in both repositories (see its README; `tools/check-shared.sh` compares them). |
-| `tests/` | Small Glide programs with known right results: frame buffer, depth, W buffer, compare-to-bias depth, destination alpha, overlays, anti-aliasing, multipass, PREFOG, stipple, mirroring. See [`tests/README.md`](tests/README.md). |
+| `tests/` | Small Glide programs with known right results: frame buffer, depth, W buffer, compare-to-bias depth, destination alpha, overlays, anti-aliasing, multipass, PREFOG, stipple, mirroring; a program for lost devices, threads, window sizes, long sessions and speed; and one that asks any Glide DLL, 3dfx's own too, what it answers and draws. See [`tests/README.md`](tests/README.md). |
 
 ### Tests
 

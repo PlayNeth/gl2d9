@@ -32,6 +32,7 @@ ShaderKey DepthWriteKey(ShaderKey k, const Regs& r);
 // adds or multiplies. Drawn without writing depth, pulled forward.
 bool IsOverlay(const Regs& r);
 bool ShaderUsesTexture(const ShaderKey& k, int tmu);  // the TMU's texel is read
+bool ShaderPicksLevel(const ShaderKey& k, int tmu);   // and the shader says of which mipmap level
 // Whether a TMU's texture combine (its textureMode) uses its own texel, as Glide's tmuMask has it.
 bool TmuActive(FxU32 textureMode);
 // Whether the registers' blending needs the shader (Direct3D 9 has no PREFOG_COLOR factor):
@@ -66,9 +67,11 @@ enum {
     kPsDetail0,
     kPsDetail1,
     kPsDelta0,
-    kPsStipple,      // the pattern's four bytes (y & 3 selects one)
-    kPsTarget,       // x: 1 / scale, y: the alpha test's reference (0..255), zw: 1 / the target's size
-    kPsDepth,        // x: the depth of zaColor (compare to bias), as drawn; y: the depth bias; z: overlaybias
+    kPsStipple,  // the pattern's four bytes (y & 3 selects one)
+    kPsTarget,   // x: 1 / scale, y: the alpha test's reference (0..255), zw: 1 / the target's size
+    kPsDepth,    // x: the depth of zaColor (compare to bias), as drawn; y: the depth bias; z: overlaybias
+    kPsLod0,     // a TMU's LODs: x: the bias, y: the smallest, z: the largest, w: 1 if it holds the odd ones
+    kPsLod1,
     kPsStippleRows,  // rotate mode's row table (s4): x: screen height - 1, y: 1 if Y flipped, zw: 1 / its size
 };
 

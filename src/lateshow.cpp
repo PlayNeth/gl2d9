@@ -22,7 +22,7 @@ DWORD WINAPI ShowLate(void*) {
                 Sleep(DWORD(left * 1000 / QpcFreq()) + 1);
                 continue;
             }
-            Guard l;
+            Guard l{Guard::Presenter()};
             if (g_showAt > QpcNow() || !g_showAt) continue;  // (shown meanwhile, or put off)
             g_showAt = 0;                                    // (whatever comes of it: a minimized window shows nothing)
             try {

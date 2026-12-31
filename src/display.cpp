@@ -36,6 +36,8 @@ RECT MonitorRect(HWND h, wchar_t* device) {
 }
 
 bool SwitchMode() {
+    // (The focus back before the desktop's mode was: Activate.)
+    if (g_switched) return true;
     DEVMODEW dm = {};
     dm.dmSize = sizeof(dm);
     dm.dmPelsWidth = DWORD(g_board.screenW);

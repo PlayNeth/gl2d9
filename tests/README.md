@@ -44,11 +44,24 @@ Glide 3 (`glide3x.dll`):
 | `stiprot` | stipple rotate mode against a model of the Voodoo's rasterizer, clip window, both origins | prints a handful differing (edge pixels Direct3D misses), not thousands, twice |
 | `stiplfb` | stipple rotate mode after pixels written through the pipeline (`grLfbWriteRegion`, and a lock right after `grStipplePattern`): the register turned for each of them | prints `0 of 32 wrong` three times |
 | `front` | triangles, a clear and 200 one-pixel frame buffer writes straight to the front buffer, no swap after them | prints `shown` four times, the writes `at once` |
-| `swap0` | `grBufferSwap(0)`: the game isn't held to the display's refresh, and the last frame swapped is the one shown; also with dd2d9's `dfshim.dll` as `d3d9.dll` (`DFSHIM=fifo`, `d3d9=game`) | prints `more than the display's` and `8 of 8` |
+| `swap0` | `grBufferSwap(0)`: the game isn't held to the display's refresh, and the last frame swapped is the one shown; also with `lossshim.dll` as `d3d9.dll` (`SHIM=fifo`: run `swap0-fifo`) | prints `more than the display's` and `8 of 8` |
 | `reopen` | reopening on the game's window after another subclass took it (NFS High Stakes with dd2d9), at 1600x1200 | prints `open 1600` and `done`, a green triangle |
 | `alphatest` | the alpha test on the 8-bit combined alpha: a constant alpha against itself; iterated alphas with a fraction (dropped, as the Voodoo does); frame buffer writes through the pipeline | prints `0 of 256 wrong` six times and `not drawn` four times |
 | `pal6666` | an 8-bit palette texture with a 6666 palette (`GR_TEXTABLE_PALETTE_6666_EXT`, offered as `PALETTE6666`): the palette's alpha blended and alpha tested | prints `PALETTE6666 offered` and `read 800f 001f`; a dark purple square, the right one not drawn |
 | `lfblock` | frame buffer locks held while other things happen: a read lock taken during an 8888 write lock; a pixel written, `grLfbReadRegion`, then a triangle drawn over it before the unlock | prints `001f` and `07e0`; a blue square, a green triangle |
+
+`meson` builds four more programs with gl2d9 itself. They call the DLL by its exports' names and need
+no headers of 3dfx's:
+
+| Program | What it does |
+|---|---|
+| `glidetest` | `glidetest <2\|3\|21> loss`, `threads`, `reads`, `resize`, `focus`, `soak` or `bench`: lost devices and a driver's restart (with `lossshim.dll` as `d3d9.dll`), a game's threads beside each other, frame buffer reads after every kind of write, the window's size, another program in front (Windows only), what a long session does to the program's memory, and milliseconds a frame of what games do most. It prints `PASS` and `FAIL` lines. |
+| `turnstest` | how long a thread waits for gl2d9's lock beside one that takes it again at once |
+| `wintests` | runs everything on Windows itself (its first lines say which files it needs beside it) |
+| `glideprobe` | asks a Glide DLL everything: what each call answers, what the state becomes, what the chip draws, into `glide2.txt`, `glide3.txt` and `glide21.txt`. For 3dfx's own DLLs on a machine of the time (Windows 98, a Pentium II, a Voodoo2), and for gl2d9's, to compare the two. `glideprobe check` does that with the answers in [`voodoo2`](voodoo2/README.md), a Voodoo2's, and in `voodoo1`, a Voodoo Graphics': runs `answers2`, `answers3`, `answers21` and `answers3v1`. |
+
+`tests/runs.txt` lists the runs of the first two and of the last; `tools/runtests.sh` does them after the programs
+above.
 
 `tools/san_pixels.sh` builds `pixels.cpp` natively, under AddressSanitizer and
 UndefinedBehaviorSanitizer: the pixel conversions against plain ones, a pixel at a time,

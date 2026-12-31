@@ -1,6 +1,53 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
+- **Direct3D 9Ex first** (`d3d9ex`, on). Its device isn't lost at Alt+Tab, at a change of the
+  display mode or at the lock screen, so nothing has to be made again there, and Windows makes it
+  for games it refuses an ordinary Direct3D 9 device (those with its own DirectDraw loaded). Where
+  there is no 9Ex, gl2d9 uses Direct3D 9 as before; `d3d9ex=off` always does. When the display's
+  driver restarts or is updated, a new device is made once the display is back.
+- **Alt+Tab with `display=switch` minimizes the game before the desktop's mode is restored.** The
+  change can take a quarter of a second and more, and a game that takes the foreground back while its
+  window isn't minimized did so meanwhile.
+- **A game drawing without a pause leaves its other threads their turn.** A thread that waited for
+  gl2d9's lock beside one that takes it again at once could wait for a third of a second, by whichever
+  came first; it now has it within about a millisecond, and gl2d9's own thread (what is drawn
+  straight into the front buffer) at once (`src/turns.h`, test `turnstest`).
+- **Movies and menus written through frame buffer locks no longer wait for the GPU.** A write lock
+  starts from what the buffer holds, which was read back from the GPU for each. What gl2d9 read of
+  the front and the back buffer is now kept for both, and what the game writes goes into it as well,
+  so a game that writes its picture itself is read back once: a whole 16-bit screen a frame takes
+  1.0 ms where it took 2.5, an 8888 one 9 where it took 14 (Wine, a software renderer; tests `reads` and
+  `bench`).
+- **Mipmaps change where the Voodoo changes them.** The Voodoo takes the level of the LOD's whole
+  part, Direct3D the nearest one, so every texture went to its next smaller level half a level too
+  early: distant floors and walls are sharper now. Where a game asks for dithered levels they blend.
+- **Trilinear filtering with two texture units blends** instead of jumping back and forth between the
+  levels: the LOD's fraction counts the other way on odd levels, and each unit takes the level it holds.
+  (Those textures aren't filtered anisotropically.)
+- **Combined alpha is the chip's to the bit**, in whole numbers as it computes them, for every
+  combination `glideprobe` tries; an alpha test against a product could fall on the other side before.
+  Z used as alpha or as fog is its top 8 bits.
+- **A texture's own 1/w for the first texture unit** (`GR_STWHINT_W_DIFF_TMU0`) reaches the second one
+  too.
+- **Glide 2.1: `grLfbWriteMode`, `grLfbOrigin` and `grLfbBypassMode` count at once** for a pointer the
+  game has already, and the depth buffer's pointer comes whatever the mode.
+- **Answers now as 3dfx's own Voodoo2 DLLs give them** (`glideprobe`, on Windows 98 with a Voodoo2):
+  - Glide 2's `grSstQueryHardware` reports the type of a Voodoo Graphics with the FBI's revision 0x105,
+    `grSstQueryBoards` the number of boards alone, and `grSstScreenWidth` 0 before the first opening.
+  - `grSstWinOpen` refuses no or more than 3 color buffers, and more than one auxiliary buffer.
+  - Glide 2 has no mirrored textures: its third clamp mode wraps.
+  - A read lock leaves `writeMode` alone, and `grLfbWriteRegion` to the depth buffer refuses color formats.
+  - `grGlideGetVersion` says `2.56` (`Glide(tm) Version 2.1.1` for Glide 2.1).
+  - The last entry of `guFogGenerateExp`'s table is 254 for a thin fog.
+  - Glide 3's `gu3dfGetInfo` fills in the sizes of a file whose format it doesn't know, `grGetString`
+    says `ERROR` where it knows nothing, `GR_EXTENSION` names `TEXMIRROR` and `RESOLUTION` too, and
+    `grGet(GR_VIDEO_POSITION)` moves.
+  - `glide3x.dll` exports `grCheckForRoom` and `guEncodeRLE16`, and `glide2x.dll` `gdbg_init`, without
+    which a program that imports them doesn't start.
+- **Glide 3's `grQueryResolutions` answers for the refresh rate asked for,** not for 60 Hz alone.
+- **Glide 3's `grGlideGetState`** leaves nothing undefined in the state it gives.
+- **The log explains a device that can't be made once,** not again at each try.
 - **The log says which build it is of:** the DLL's size and CRC-32 beside its path.
 - **A game that runs out of stack leaves a line in the log.** There was too little stack left to
   write the line with. It is now written with what is left, and on Windows Vista and later some
@@ -15,6 +62,13 @@
 - **Source:** the settings files, the log, the crash log, `cpus`, `dpiaware` and the clock were
   the same code twice, here and in dd2d9, and had begun to differ. They are now one, in
   `shared/`, the same in both repositories.
+- **Tests:** `glidetest` puts gl2d9 through what Wine alone doesn't: lost devices, a driver's
+  restart (`lossshim.dll` stands in front of Direct3D 9 and does it), several threads, window sizes,
+  another program in front, the same things over and over with the memory watched, and a speed
+  test. `wintests` runs all the tests on Windows itself. `glideprobe` asks a Glide DLL what every call
+  answers and what the chip draws. What 3dfx's own DLLs answered on a Voodoo2 and on a Voodoo
+  Graphics is in `tests/voodoo2` and `tests/voodoo1`, and the 2554 lines of it that gl2d9 gives too
+  are checked with every run.
 
 ## 1.3.2
 - **Stipple rotate mode keeps its place after frame buffer writes.** Pixels written through the

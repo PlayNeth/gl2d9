@@ -1,5 +1,5 @@
 project('gl2d9', 'cpp',
-  version : '1.3.2',
+  version : '1.4.0',
   default_options : ['cpp_std=c++17', 'warning_level=2', 'buildtype=release', 'b_ndebug=if-release'])
 
 cpp = meson.get_compiler('cpp')
@@ -44,7 +44,7 @@ core = static_library('gl2d9core',
     'src/lfbformat.cpp', 'src/log.cpp', 'src/pacing.cpp', 'src/present.cpp', 'src/render.cpp',
     'src/renderlfb.cpp', 'src/renderstate.cpp', 'src/rendertex.cpp', 'src/shader.cpp',
     'src/shadercache.cpp', 'src/state.cpp', 'src/stipple.cpp', 'src/targets.cpp', 'src/texmem.cpp',
-    'src/window.cpp',
+    'src/turns.cpp', 'src/window.cpp',
   # (The same in dd2d9: shared/README.md.)
   'shared/clock.cpp', 'shared/crashlog.cpp', 'shared/dpi.cpp', 'shared/logfile.cpp', 'shared/settings.cpp',
     'shared/system.cpp', 'shared/threads.cpp',
@@ -80,3 +80,40 @@ shared_library('glide3x', 'src/api3.cpp',
   dependencies : win_deps,
   link_args : static_link + san_args + strip_arg,
   install : true)
+
+# What a Glide DLL and the Voodoo under it answer and draw (tests/glideprobe.cpp). Built without SSE (the
+# project's -msse2 undone): it is run on machines of the time, a Pentium II among them, where gl2d9
+# itself doesn't run. (Marked for Windows 4.0: 98 doesn't start a program marked for a later one. With
+# Windows' own printf, and without exceptions: the toolchain's are built with SSE2.)
+old_cpu = ['-fno-exceptions', '-march=pentium', '-mno-sse2', '-mno-sse', '-mno-mmx', '-mfpmath=387', '-D__USE_MINGW_ANSI_STDIO=0']
+old_windows = ['-Wl,--major-os-version=4', '-Wl,--minor-os-version=0', '-Wl,--major-subsystem-version=4',
+               '-Wl,--minor-subsystem-version=0']
+executable('glideprobe', 'tests/glideprobe.cpp', 'tests/glideprobe_api.cpp', 'tests/glideprobe_chip.cpp',
+  'tests/glideprobe_texture.cpp', 'tests/glideprobe_three.cpp', 'tests/glidecall.cpp', 'tests/old_cpu.cpp',
+  dependencies : [cpp.find_library('gdi32'), cpp.find_library('user32')],
+  cpp_args : old_cpu,
+  link_args : static_link + old_windows + ['-s'],
+  win_subsystem : 'console,4.0',
+  install : false)
+
+# What Wine alone doesn't put gl2d9 through (tests/glidetest.cpp, with lossshim.dll as its d3d9.dll), and
+# the turns at its lock.
+executable('glidetest', 'tests/glidetest.cpp', 'tests/glidesoak.cpp', 'tests/glidebench.cpp', 'tests/glidecall.cpp',
+  dependencies : [cpp.find_library('gdi32'), cpp.find_library('user32')],
+  link_args : static_link + ['-s'],
+  win_subsystem : 'console',
+  install : false)
+shared_library('lossshim', 'tests/lossshim.cpp',
+  name_prefix : '',
+  link_args : static_link + ['-s', '-Wl,--kill-at'],
+  install : false)
+executable('turnstest', 'tests/turnstest.cpp', 'src/turns.cpp',
+  link_args : static_link + ['-s'],
+  win_subsystem : 'console',
+  install : false)
+# The runner of all of these on Windows itself.
+executable('wintests', 'tests/wintests.cpp',
+  dependencies : [cpp.find_library('gdi32'), cpp.find_library('user32')],
+  link_args : static_link + ['-s'],
+  win_subsystem : 'console',
+  install : false)

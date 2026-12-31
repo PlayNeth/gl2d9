@@ -222,8 +222,8 @@ struct Board {
     bool open = false;  // grSstWinOpen done
     GlideState s{};
     int numTmu = 2;
-    FxU32 tmuMem = 4u << 20;  // bytes of texture memory a TMU has
-    int screenW = 640, screenH = 480;
+    FxU32 tmuMem = 4u << 20;       // bytes of texture memory a TMU has
+    int screenW = 0, screenH = 0;  // (0 until the first grSstWinOpen, as 3dfx's answer)
     GrScreenRefresh_t refresh = GR_REFRESH_NONE;
     GrColorFormat_t colorFormat = GR_COLORFORMAT_ARGB;
     int numColorBuffers = 2, numAuxBuffers = 1;

@@ -4,11 +4,12 @@
 #include <algorithm>
 #include <cmath>
 
+#include "pixconv.h"
 #include "shader.h"
 
 namespace gl2d9 {
 
-// The batch's stipple rows into their texture (s4), 2048 a line, and where it is (c12).
+// The batch's stipple rows into their texture (s4), 2048 a line, and where it is (c14).
 void UploadStippleRows() {
     IDirect3DDevice9* d = g_r.dev;
     const size_t rows = g_r.stipRows.size() / 4;
@@ -144,8 +145,7 @@ void StippleTriangles(const RVtx* v, int n, const Regs& r, DVtx* out) {
 void StippleAdvance(const Regs& r, const FxU8* mask, size_t n) {
     if ((r.fbzMode & (SST_ENSTIPPLE | SST_ENSTIPPLEPATTERN)) != SST_ENSTIPPLE) return;
     FollowRegister(r);
-    size_t written = mask ? 0 : n;
-    for (size_t i = 0; mask && i < n; i++) written += mask[i];
+    const size_t written = mask ? pix::CountMask(mask, n) : n;
     g_r.stipCount = (g_r.stipCount + FxU32(written)) & 31u;
 }
 

@@ -15,6 +15,10 @@ void CoreShutdown();    // grGlideShutdown
 bool ResolutionSize(GrScreenResolution_t res, int* w, int* h);
 // The rate a GrScreenRefresh_t asks for, in Hz (0: none, or not one there is).
 int RefreshHz(GrScreenRefresh_t refresh);
+// The video timing the queries answer from: the refresh rate the screen was opened with (60 Hz without
+// one). How much of the frame is over (0 to 1; the retrace is its last 1/20), and the line it is at.
+double CoreFramePhase();
+double CoreVideoLine();
 FxBool CoreWinOpen(HWND hwnd, GrScreenResolution_t res, GrScreenRefresh_t refresh, GrColorFormat_t format,
                    GrOriginLocation_t origin, int numColorBuffers, int numAuxBuffers);
 void CoreWinClose();
@@ -43,7 +47,8 @@ void CoreTexDownloadLevel(GrChipID_t tmu, FxU32 startAddress, GrLOD_t thisLod, G
 // grTexDownloadTable(Partial): an NCC table (0, 1) or the palette (2), Glide 2 semantics.
 void CoreTexDownloadTable(GrChipID_t tmu, GrTexTable_t type, const void* data, int start, int end);
 
-// The board as grSstQueryHardware reports it (type: GR_SSTTYPE_VOODOO or _Voodoo2).
-void CoreHwConfig(GrHwConfiguration* hw, GrSstType type);
+// The board as grSstQueryHardware reports it.
+constexpr int kVoodoo2Rev = 5;  // the FBI's revision, plus what says how many TMUs there are
+void CoreHwConfig(GrHwConfiguration* hw, bool voodoo2);
 
 }  // namespace gl2d9

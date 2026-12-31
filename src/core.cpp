@@ -96,6 +96,14 @@ void CoreInit() {
     }
 }
 
+double CoreFramePhase() {
+    int hz = RefreshHz(g_board.refresh);
+    if (!hz) hz = 60;
+    const double t = double(QpcNow()) / double(QpcFreq()) * hz;
+    return t - std::floor(t);
+}
+double CoreVideoLine() { return CoreFramePhase() * (g_board.screenH + 45); }
+
 void CoreEnsureInit() {
     if (g_texMem[0].bytes.empty()) CoreInit();
 }
@@ -108,6 +116,11 @@ FxBool CoreWinOpen(HWND hwnd, GrScreenResolution_t res, GrScreenRefresh_t refres
                    GrOriginLocation_t origin, int numColorBuffers, int numAuxBuffers) {
     if (g_board.open) CoreWinClose();
     CoreEnsureInit();
+    // (One color buffer opens, as with 3dfx's, and gets two here.)
+    if (numColorBuffers < 1 || numColorBuffers > 3 || numAuxBuffers < 0 || numAuxBuffers > 1) {
+        GL_LOG("grSstWinOpen: %d color and %d aux buffers refused", numColorBuffers, numAuxBuffers);
+        return FXFALSE;
+    }
     int w = 640, h = 480;
     if (res == GR_RESOLUTION_NONE) {
         // A window's own size (Voodoo Rush): its client area.
@@ -257,7 +270,7 @@ void CoreSwap(int interval) {
     auto unlocked = [](auto wait) {
         LeaveCriticalSection(&g_lock);
         wait();
-        EnterCriticalSection(&g_lock);
+        g_turns.Enter(&g_lock);
     };
     const int paced = g_config.vsync == kVSyncAuto ? interval : 1;
     // Under the desktop compositor Present doesn't wait: the swap waits for its slot after
@@ -319,20 +332,20 @@ void CoreTexDownloadTable(GrChipID_t tmu, GrTexTable_t type, const void* data, i
     }
 }
 
-void CoreHwConfig(GrHwConfiguration* hw, GrSstType type) {
+void CoreHwConfig(GrHwConfiguration* hw, bool voodoo2) {
     if (!hw) return;
     memset(hw, 0, sizeof(*hw));
     hw->num_sst = 1;
-    hw->SSTs[0].type = type;
+    hw->SSTs[0].type = GR_SSTTYPE_VOODOO;  // (a Voodoo2 too: 3dfx's says so for the games older than it)
     GrVoodooConfig_t& v = hw->SSTs[0].sstBoard.VoodooConfig;
     v.fbRam = std::clamp(g_config.fbMB, 1, 16);
     // A Voodoo 2 tells itself apart by its FBI revision (3dfx's gpci.c: + 0x100, or 0x80
     // with one TMU).
-    v.fbiRev = type == GR_SSTTYPE_Voodoo2 ? 2 + (g_board.numTmu == 1 ? 0x80 : 0x100) : 2;
+    v.fbiRev = voodoo2 ? kVoodoo2Rev + (g_board.numTmu == 1 ? 0x80 : 0x100) : 2;
     v.nTexelfx = g_board.numTmu;
     v.sliDetect = FXFALSE;
     for (int t = 0; t < g_board.numTmu && t < 2; t++) {
-        v.tmuConfig[t].tmuRev = type == GR_SSTTYPE_Voodoo2 ? 4 : 1;
+        v.tmuConfig[t].tmuRev = voodoo2 ? 4 : 1;
         v.tmuConfig[t].tmuRam = int(g_board.tmuMem >> 20);
     }
 }

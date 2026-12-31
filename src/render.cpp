@@ -34,8 +34,9 @@ IDirect3D9* CreateD3D9() {
     return fn ? fn(D3D_SDK_VERSION) : nullptr;
 }
 
-// Direct3D 9Ex (Windows Vista on): where Windows refuses a Direct3D 9 device (NFS 4 on
-// Windows 11, a DirectDraw object of its own alive), a 9Ex one is still made.
+// Direct3D 9Ex (Windows Vista on): its device isn't lost at Alt+Tab or a change of the display
+// mode, and is still made where Windows refuses a Direct3D 9 one (NFS 4 on Windows 11, a
+// DirectDraw object of its own alive).
 IDirect3D9Ex* CreateD3D9Ex() {
     using CreateExFn = HRESULT(WINAPI*)(UINT, IDirect3D9Ex**);
     const auto fn = Proc<CreateExFn>(D3D9Module(), "Direct3DCreate9Ex");
@@ -48,16 +49,6 @@ IDirect3D9Ex* CreateD3D9Ex() {
 
 // The usual flags of a device.
 static constexpr DWORD kDeviceFlags = D3DCREATE_FPU_PRESERVE | D3DCREATE_MULTITHREADED | D3DCREATE_NOWINDOWCHANGES;
-
-// Textures the game's data is decoded into: managed, or (9Ex has no managed pool) dynamic in
-// video memory (9Ex devices don't lose it).
-D3DPOOL TexturePool() { return g_r.ex ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED; }
-DWORD TextureUsage() { return g_r.ex ? D3DUSAGE_DYNAMIC : 0; }
-// Locking a one-level texture made so, every texel rewritten: a dynamic one (9Ex) discarded,
-// not waited for while the GPU may still be drawing with it. (Not one with mipmaps: Wine's
-// Direct3D discarded the levels already written with it, and the 3dfx tests' font came out
-// in pieces.)
-DWORD RewriteLock() { return g_r.ex ? D3DLOCK_DISCARD : 0; }
 
 namespace {
 
@@ -122,6 +113,8 @@ void DiagnoseCreateDevice() {
     };
     if (!g_r.helper) g_r.helper = WindowMakeHelper();
     g_r.deviceWindow = g_r.helper ? g_r.helper : g_r.hwnd;
+    const SIZE size = WindowClientSize();
+    g_r.bbW = UINT(size.cx), g_r.bbH = UINT(size.cy);
     for (const Way& w : ways) {
         D3DPRESENT_PARAMETERS pp = Params();
         IDirect3DDevice9* dev = nullptr;
@@ -289,24 +282,9 @@ bool DeviceUsable() {
     // Made anew, from the thread that made it (it is that thread's), where it must be.
     if (g_r.remake) return GetCurrentThreadId() == g_r.devThread && RemakeDevice();
     if (!g_r.dev) return false;
-    HRESULT hr = g_r.dev->TestCooperativeLevel();
-    // 9Ex devices aren't lost (TestCooperativeLevel always succeeds): removed or hung is
-    // what can happen to them.
-    if (g_r.ex && SUCCEEDED(hr)) {
-        hr = static_cast<IDirect3DDevice9Ex*>(g_r.dev)->CheckDeviceState(g_r.deviceWindow);
-        if (hr == D3DERR_DEVICEREMOVED || hr == D3DERR_DEVICEHUNG) {
-            GL_LOG("device: %s: made anew", hr == D3DERR_DEVICEREMOVED ? "removed" : "hung");
-            g_r.remake = true;
-            return false;
-        }
-        // Any other failure (out of video memory, say) would leave nothing drawn for good.
-        if (FAILED(hr) && hr != D3DERR_DEVICELOST) {
-            GL_LOG("device: state 0x%08lx: made anew", static_cast<unsigned long>(hr));
-            g_r.remake = true;
-            return false;
-        }
-        if (SUCCEEDED(hr)) hr = D3D_OK;  // (occluded, a mode change: drawn anyway)
-    }
+    // (A 9Ex device isn't lost, and this says so whatever became of it: what can, a driver restarted
+    // or updated, Present says.)
+    const HRESULT hr = g_r.ex ? D3D_OK : g_r.dev->TestCooperativeLevel();
     if (hr == D3D_OK) {
         if (g_r.color[0]) return true;
         const DWORD now = GetTickCount();
@@ -333,8 +311,8 @@ namespace {
 
 // The device on the game's window; where Direct3D refuses that (on Windows: a window of
 // another thread's), on a window of this thread's, presenting into the game's; then a back
-// buffer only the frame's size; then Direct3D 9Ex the same ways. The refusals are logged
-// in one line, once a way works (or before the diagnosis, when none does).
+// buffer only the frame's size. The refusals are logged in one line, once a way works (or before
+// the diagnosis, when none does).
 const char* const kHow[] = {"game window hw", "game window sw", "own window hw", "own window sw",
                             "frame-size back buffer"};
 
@@ -344,7 +322,14 @@ void NoteRefusal(std::string* refused, HRESULT hr, const std::string& how) {
     *refused += (refused->empty() ? "" : ", ") + how + code;
 }
 
-bool CreateDevice9(const SIZE& size, std::string* refused) {
+// A device of Direct3D 9Ex or 9, one of these ways, and its object (g_r.d3d).
+bool CreateDevice(bool ex, const SIZE& size, std::string* refused) {
+    Release(g_r.d3d);
+    g_r.d3d = ex ? CreateD3D9Ex() : CreateD3D9();
+    if (!g_r.d3d) {
+        *refused += std::string(refused->empty() ? "" : ", ") + (ex ? "no 9Ex" : "no Direct3D 9");
+        return false;
+    }
     for (int attempt = 0; attempt < 5; attempt++) {
         const bool onHelper = attempt >= 2;
         if (onHelper && !g_r.helper) {
@@ -357,51 +342,30 @@ bool CreateDevice9(const SIZE& size, std::string* refused) {
         g_r.bbW = UINT(attempt == 4 ? g_r.w : size.cx);
         g_r.bbH = UINT(attempt == 4 ? g_r.h : size.cy);
         g_r.deviceWindow = onHelper ? g_r.helper : g_r.hwnd;
-        const DWORD vp =
-            attempt == 1 || attempt == 3 ? D3DCREATE_SOFTWARE_VERTEXPROCESSING : D3DCREATE_HARDWARE_VERTEXPROCESSING;
+        const DWORD flags = kDeviceFlags | (attempt == 1 || attempt == 3 ? D3DCREATE_SOFTWARE_VERTEXPROCESSING
+                                                                         : D3DCREATE_HARDWARE_VERTEXPROCESSING);
         D3DPRESENT_PARAMETERS pp = Params();
-        const HRESULT hr = g_r.d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, g_r.deviceWindow,
-                                                 kDeviceFlags | vp, &pp, &g_r.dev);
-        if (SUCCEEDED(hr)) {
-            if (attempt) GL_LOG("CreateDevice: refused %s; made: %s", refused->c_str(), kHow[attempt]);
+        IDirect3DDevice9Ex* dev = nullptr;
+        const HRESULT hr =
+            ex ? static_cast<IDirect3D9Ex*>(g_r.d3d)->CreateDeviceEx(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
+                                                                     g_r.deviceWindow, flags, &pp, nullptr, &dev)
+               : g_r.d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, g_r.deviceWindow, flags, &pp, &g_r.dev);
+        if (SUCCEEDED(hr) && (!ex || dev)) {
+            if (ex) g_r.dev = dev;
+            g_r.ex = ex;
+            if (!refused->empty())
+                GL_LOG("CreateDevice: refused %s; made: %s%s", refused->c_str(), ex ? "9Ex " : "", kHow[attempt]);
             return true;
         }
         g_r.dev = nullptr;
-        NoteRefusal(refused, hr, kHow[attempt]);
+        NoteRefusal(refused, hr, std::string(ex ? "9Ex " : "") + kHow[attempt]);
     }
-    return false;
-}
-
-bool CreateDevice9Ex(const SIZE& size, std::string* refused) {
-    g_r.bbW = UINT(size.cx), g_r.bbH = UINT(size.cy);
-    IDirect3D9Ex* ex = CreateD3D9Ex();
-    if (!ex) return false;
-    for (int attempt = 0; attempt < 4; attempt++) {
-        const bool onHelper = attempt >= 2;
-        if (onHelper && !g_r.helper) g_r.helper = WindowMakeHelper();
-        g_r.deviceWindow = onHelper && g_r.helper ? g_r.helper : g_r.hwnd;
-        const DWORD vp = attempt & 1 ? D3DCREATE_SOFTWARE_VERTEXPROCESSING : D3DCREATE_HARDWARE_VERTEXPROCESSING;
-        D3DPRESENT_PARAMETERS pp = Params();
-        IDirect3DDevice9Ex* dev = nullptr;
-        const HRESULT hr = ex->CreateDeviceEx(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, g_r.deviceWindow, kDeviceFlags | vp,
-                                              &pp, nullptr, &dev);
-        if (SUCCEEDED(hr) && dev) {
-            g_r.dev = dev;
-            g_r.ex = true;
-            g_r.d3d->Release();
-            g_r.d3d = ex;  // (an IDirect3D9 too)
-            GL_LOG("CreateDevice: Direct3D 9 refused (%s); made: Direct3D 9Ex, %s", refused->c_str(), kHow[attempt]);
-            return true;
-        }
-        NoteRefusal(refused, hr, std::string("9Ex ") + kHow[attempt]);
-    }
-    ex->Release();
     return false;
 }
 
 }  // namespace
 
-bool RenderOpen(HWND hwnd) {
+bool RenderOpen(HWND hwnd, bool again) {
     RenderClose();
     g_r.hwnd = hwnd;
     g_r.scale = std::clamp(g_config.scale, 1, 8);
@@ -410,29 +374,26 @@ bool RenderOpen(HWND hwnd) {
     const SIZE first = WindowClientSize();  // (the window may still be on its way there)
     g_r.devThread = GetCurrentThreadId();
     g_r.compositor = CompositorPaced();
-    g_r.d3d = CreateD3D9();
-    if (!g_r.d3d) {
-        GL_LOG("no Direct3D 9");
+    std::string refused;
+    const bool made = CreateDevice(g_config.d3d9Ex, first, &refused) || CreateDevice(!g_config.d3d9Ex, first, &refused);
+    if (!made && !again) {
+        GL_LOG("CreateDevice: every way refused (%s)", refused.c_str());
+        Release(g_r.d3d);
+        g_r.d3d = CreateD3D9();
+        if (g_r.d3d) DiagnoseCreateDevice();  // (which may find a way)
+    }
+    if (!g_r.dev) {
+        RenderClose();
         return false;
     }
     D3DDISPLAYMODE mode = {};
     if (SUCCEEDED(g_r.d3d->GetAdapterDisplayMode(D3DADAPTER_DEFAULT, &mode)))
         GL_LOG("display mode: %ux%u, %u Hz, format %d%s", mode.Width, mode.Height, mode.RefreshRate, int(mode.Format),
                mode.Format == D3DFMT_R5G6B5 || mode.Format == D3DFMT_X1R5G5B5 ? " (16-bit)" : "");
-    std::string refused;
-    if (!CreateDevice9(first, &refused)) CreateDevice9Ex(first, &refused);
-    if (!g_r.dev) {
-        GL_LOG("CreateDevice: every way refused (%s)", refused.c_str());
-        DiagnoseCreateDevice();  // (which may find a way)
-    }
-    if (!g_r.dev) {
-        RenderClose();
-        return false;
-    }
     D3DADAPTER_IDENTIFIER9 id = {};
     g_r.d3d->GetAdapterIdentifier(D3DADAPTER_DEFAULT, 0, &id);
-    GL_LOG("D3D9 device: %s; buffers %dx%d (x%d), back buffer %ux%u", id.Description, g_r.w, g_r.h, g_r.scale, g_r.bbW,
-           g_r.bbH);
+    GL_LOG("D3D9%s device: %s; buffers %dx%d (x%d), back buffer %ux%u", g_r.ex ? "Ex" : "", id.Description, g_r.w,
+           g_r.h, g_r.scale, g_r.bbW, g_r.bbH);
     if (!MakeTargets()) {
         GL_LOG("could not make the frame buffer (%dx%d)", g_r.w, g_r.h);
         RenderClose();
@@ -475,6 +436,8 @@ void RenderClose() {
     g_r.helper = g_r.deviceWindow = nullptr;
     g_r.defaultInterval = false;
     g_r.ex = false;
+    g_r.exPresents = S_OK;
+    g_r.failedPresents = 0;
     g_r.anisoLimit = 0;
     g_r.unsynced = false;
     g_r.pacer.Reset();
@@ -494,7 +457,7 @@ bool RemakeDevice() {
     HWND hwnd = g_r.hwnd;
     if (!failures) GL_LOG("device: made anew");
     g_r.remake = false;
-    const bool made = RenderOpen(hwnd);  // (its RenderClose resets the two below)
+    const bool made = RenderOpen(hwnd, failures != 0);  // (its RenderClose resets the two below)
     g_r.remakeTriedAt = triedAt;
     if (!made) {
         // Tried again a second on (RenderOpen left no device: kept asking for one).
