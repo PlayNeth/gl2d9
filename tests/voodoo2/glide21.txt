@@ -1,0 +1,432 @@
+
+[Glide 21, section 1: the machine and the DLL]
+Windows 4.10.2222  A
+desktop 640x480, 16 bits
+C:\WINDOWS\SYSTEM\GLIDE.DLL, 263168 bytes
+grGlideGetVersion: "Glide(tm) Version 2.1.1"
+
+[Glide 21, section 2: the DLL's exports]
+there: grAADrawLine@8 grAADrawPoint@4 grAADrawPolygon@12 grAADrawPolygonVertexList@8 grAADrawTriangle@24 grBufferNumPending@0 grConstantColorValue4@16 grDrawPlanarPolygon@12 grDrawPlanarPolygonVertexList@8 grDrawPolygon@12 grDrawPolygonVertexList@8 grGammaCorrectionValue@4 grGlideShamelessPlug@4 grHints@8 grLfbBegin@0 grLfbEnd@0 grLfbBypassMode@4 grLfbGetReadPtr@4 grLfbGetWritePtr@4 grLfbOrigin@4 grLfbWriteMode@4 grResetTriStats@0 grSplash@0 grSstIdle@0 grSstIsBusy@0 grSstOpen@24 grSstPassthruMode@4 grSstPerfStats@4 grSstQueryBoards@4 grSstQueryHardware@4 grSstResetPerfStats@0 grSstScreenHeight@0 grSstScreenWidth@0 grSstStatus@0 grSstVRetraceOn@0 grSstVideoLine@0 grSstVidMode@8 grTexCombineFunction@8 grTexDownloadTable@12 grTexNCCTable@8 grTriStats@8 guAADrawTriangleWithClip@12 guAlphaSource@4 guColorCombineFunction@4 guDrawPolygonVertexListWithClip@8 guDrawTriangleWithClip@12 guEndianSwapBytes@4 guEndianSwapWords@4 guFbReadRegion@24 guFbWriteRegion@24 guMPInit@0 guMPDrawTriangle@12 guMPTexSource@8 guMPTexCombineFunction@4 guMovieStart@0 guMovieStop@0 guMovieSetName@4 guTexAllocateMemory@60 guTexChangeAttributes@48 guTexCreateColorMipMap@0 guTexCombineFunction@8 guTexDownloadMipMap@12 guTexDownloadMipMapLevel@12 guTexGetCurrentMipMap@4 guTexGetMipMapInfo@4 guTexMemQueryAvail@4 guTexMemReset@0 guTexSource@4 grTexDownloadMipMapLevelPartial@40 grTexDownloadTablePartial@20 grDisableAllEffects@0 grSstConfigPipeline@12
+not there: grCheckForRoom@4 grLfbLock@24 grLfbWriteRegion@32 grLfbWriteRegion@36 grSplash@20 grSstControl@4 grSstControlMode@4 grSstWinClose@0 grSstWinClose@4 grSstWinOpen@28 grStippleMode@4 grStipplePattern@4 grTexDownloadTable@8 grTexNCCTable@4 guEncodeRLE16@16 ConvertAndDownloadRle@64 pciOpen@0 pciFindCard@12 pioInByte@4 grGetProcAddress@4 grLoadGammaTable@16 guGammaCorrectionRGB@12 grGlideSetVertexLayout@4 grSetNumPendingBuffers@4 grFinish@0 grFlush@0 gdbg_init@0 grSelectContext@4 grReset@4 grTexDownloadTablePartial@16
+
+[Glide 21, section 3: the hardware as it is reported]
+before grGlideInit: grSstQueryBoards 1, 1 boards, then eeeeeeee
+before grGlideInit: grSstQueryHardware 0
+  filled in: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+after it: grSstQueryBoards 1, 1 boards, then eeeeeeee
+after it: grSstQueryHardware 1
+  filled in: 1 0 4 2 2 0 1 2 1 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+grSstSelect(0) 1c
+not open: grSstScreenWidth 00000000, Height 00000000
+open: grSstQueryBoards 1, 1 boards, then eeeeeeee
+open: grSstQueryHardware 1
+  filled in: 1 0 4 2 2 0 1 2 1 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+open: grSstScreenWidth 00000280, Height 000001e0
+texture memory: TMU 0 0 to 1ffff8 TMU 1 0 to 1ffff8
+
+[Glide 21, section 10: the texture memory sizes]
+format 0, aspect -3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 0, aspect -2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 0, aspect -1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 0, aspect 0: 15558 5558 1558 558 158 58 18 8 8 10000 4000 1000 400 100 40 10 8 8
+format 0, aspect 1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 0, aspect 2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 0, aspect 3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 1, aspect -3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 1, aspect -2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 1, aspect -1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 1, aspect 0: 15558 5558 1558 558 158 58 18 8 8 10000 4000 1000 400 100 40 10 8 8
+format 1, aspect 1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 1, aspect 2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 1, aspect 3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 2, aspect -3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 2, aspect -2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 2, aspect -1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 2, aspect 0: 15558 5558 1558 558 158 58 18 8 8 10000 4000 1000 400 100 40 10 8 8
+format 2, aspect 1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 2, aspect 2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 2, aspect 3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 3, aspect -3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 3, aspect -2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 3, aspect -1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 3, aspect 0: 15558 5558 1558 558 158 58 18 8 8 10000 4000 1000 400 100 40 10 8 8
+format 3, aspect 1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 3, aspect 2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 3, aspect 3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 4, aspect -3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 4, aspect -2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 4, aspect -1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 4, aspect 0: 15558 5558 1558 558 158 58 18 8 8 10000 4000 1000 400 100 40 10 8 8
+format 4, aspect 1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 4, aspect 2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 4, aspect 3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 5, aspect -3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 5, aspect -2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 5, aspect -1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 5, aspect 0: 15558 5558 1558 558 158 58 18 8 8 10000 4000 1000 400 100 40 10 8 8
+format 5, aspect 1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 5, aspect 2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 5, aspect 3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 6, aspect -3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 6, aspect -2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 6, aspect -1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 6, aspect 0: 15558 5558 1558 558 158 58 18 8 8 10000 4000 1000 400 100 40 10 8 8
+format 6, aspect 1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 6, aspect 2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 6, aspect 3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 7, aspect -3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 7, aspect -2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 7, aspect -1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 7, aspect 0: 15558 5558 1558 558 158 58 18 8 8 10000 4000 1000 400 100 40 10 8 8
+format 7, aspect 1: aab0 2ab0 ab0 2b0 b0 30 10 8 8 8000 2000 800 200 80 20 8 8 8
+format 7, aspect 2: 5560 1560 560 160 60 20 10 8 8 4000 1000 400 100 40 10 8 8 8
+format 7, aspect 3: 2ac0 ac0 2c0 c0 40 20 10 8 8 2000 800 200 80 20 10 8 8 8
+format 8, aspect -3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 8, aspect -2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 8, aspect -1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 8, aspect 0: 2aab0 aab0 2ab0 ab0 2b0 b0 30 10 8 20000 8000 2000 800 200 80 20 8 8
+format 8, aspect 1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 8, aspect 2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 8, aspect 3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 9, aspect -3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 9, aspect -2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 9, aspect -1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 9, aspect 0: 2aab0 aab0 2ab0 ab0 2b0 b0 30 10 8 20000 8000 2000 800 200 80 20 8 8
+format 9, aspect 1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 9, aspect 2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 9, aspect 3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 10, aspect -3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 10, aspect -2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 10, aspect -1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 10, aspect 0: 2aab0 aab0 2ab0 ab0 2b0 b0 30 10 8 20000 8000 2000 800 200 80 20 8 8
+format 10, aspect 1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 10, aspect 2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 10, aspect 3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 11, aspect -3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 11, aspect -2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 11, aspect -1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 11, aspect 0: 2aab0 aab0 2ab0 ab0 2b0 b0 30 10 8 20000 8000 2000 800 200 80 20 8 8
+format 11, aspect 1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 11, aspect 2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 11, aspect 3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 12, aspect -3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 12, aspect -2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 12, aspect -1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 12, aspect 0: 2aab0 aab0 2ab0 ab0 2b0 b0 30 10 8 20000 8000 2000 800 200 80 20 8 8
+format 12, aspect 1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 12, aspect 2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 12, aspect 3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 13, aspect -3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 13, aspect -2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 13, aspect -1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 13, aspect 0: 2aab0 aab0 2ab0 ab0 2b0 b0 30 10 8 20000 8000 2000 800 200 80 20 8 8
+format 13, aspect 1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 13, aspect 2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 13, aspect 3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 14, aspect -3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 14, aspect -2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 14, aspect -1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 14, aspect 0: 2aab0 aab0 2ab0 ab0 2b0 b0 30 10 8 20000 8000 2000 800 200 80 20 8 8
+format 14, aspect 1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 14, aspect 2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 14, aspect 3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 15, aspect -3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+format 15, aspect -2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 15, aspect -1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 15, aspect 0: 2aab0 aab0 2ab0 ab0 2b0 b0 30 10 8 20000 8000 2000 800 200 80 20 8 8
+format 15, aspect 1: 15560 5560 1560 560 160 60 20 10 8 10000 4000 1000 400 100 40 10 8 8
+format 15, aspect 2: aac0 2ac0 ac0 2c0 c0 40 20 10 8 8000 2000 800 200 80 20 10 8 8
+format 15, aspect 3: 5580 1580 580 180 80 40 20 10 8 4000 1000 400 100 40 20 10 8 8
+mask 0, aspect -3: 1128 1128 128 128 28 28 8 8 0
+mask 0, aspect -2: 2228 2228 228 228 28 28 8 8 0
+mask 0, aspect -1: 4448 4448 448 448 48 48 8 8 0
+mask 0, aspect 0: 8888 8888 888 888 88 88 8 8 0
+mask 0, aspect 1: 4448 4448 448 448 48 48 8 8 0
+mask 0, aspect 2: 2228 2228 228 228 28 28 8 8 0
+mask 0, aspect 3: 1128 1128 128 128 28 28 8 8 0
+mask 1, aspect -3: 4458 458 458 58 58 18 18 8 8
+mask 1, aspect -2: 8898 898 898 98 98 18 18 8 8
+mask 1, aspect -1: 11118 1118 1118 118 118 18 18 8 8
+mask 1, aspect 0: 22228 2228 2228 228 228 28 28 8 8
+mask 1, aspect 1: 11118 1118 1118 118 118 18 18 8 8
+mask 1, aspect 2: 8898 898 898 98 98 18 18 8 8
+mask 1, aspect 3: 4458 458 458 58 58 18 18 8 8
+mask 2, aspect -3: 1128 1128 128 128 28 28 8 8 0
+mask 2, aspect -2: 2228 2228 228 228 28 28 8 8 0
+mask 2, aspect -1: 4448 4448 448 448 48 48 8 8 0
+mask 2, aspect 0: 8888 8888 888 888 88 88 8 8 0
+mask 2, aspect 1: 4448 4448 448 448 48 48 8 8 0
+mask 2, aspect 2: 2228 2228 228 228 28 28 8 8 0
+mask 2, aspect 3: 1128 1128 128 128 28 28 8 8 0
+mask 3, aspect -3: 5580 1580 580 180 80 40 20 10 8
+mask 3, aspect -2: aac0 2ac0 ac0 2c0 c0 40 20 10 8
+mask 3, aspect -1: 15560 5560 1560 560 160 60 20 10 8
+mask 3, aspect 0: 2aab0 aab0 2ab0 ab0 2b0 b0 30 10 8
+mask 3, aspect 1: 15560 5560 1560 560 160 60 20 10 8
+mask 3, aspect 2: aac0 2ac0 ac0 2c0 c0 40 20 10 8
+mask 3, aspect 3: 5580 1580 580 180 80 40 20 10 8
+
+[Glide 21, section 11: the fog tables' helpers]
+guFogTableIndexToW: 3f800000 3f924925 3faaaaab 3fcccccd 40000000 40124925 402aaaab 404ccccd 40800000 40924925 40aaaaab 40cccccd 41000000 41124925 412aaaab 414ccccd 41800000 41924925 41aaaaab 41cccccd 42000000 42124925 422aaaab 424ccccd 42800000 42924925 42aaaaab 42cccccd 43000000 43124925 432aaaab 434ccccd 43800000 43924925 43aaaaab 43cccccd 44000000 44124925 442aaaab 444ccccd 44800000 44924925 44aaaaab 44cccccd 45000000 45124925 452aaaab 454ccccd 45800000 45924925 45aaaaab 45cccccd 46000000 46124925 462aaaab 464ccccd 46800000 46924925 46aaaaab 46cccccd 47000000 47124925 472aaaab 474ccccd
+exp 0 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+exp2 0 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+exp 0.0001 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 2 2 3 3 4 5 6 7 8 a c e 10 14 18 1c 20 26 2f 35 3d 47 56 5f 6b 7b 8f 9b aa bb ce d8 e3 ed f6 fa fd fe
+exp2 0.0001 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 2 3 4 6 a d 12 19 27 32 41 59 7c 94 b1 d1 ed f7 fc fe fe fe ff ff
+exp 0.001 0: 0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 3 4 4 5 6 8 9 a c f 11 14 18 1e 22 28 2f 39 40 49 55 66 70 7e 8e a3 af bd cd de e6 ee f5 fa fc fd fe fe fe fe fe fe ff ff ff ff ff ff ff
+exp2 0.001 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 2 4 5 7 a 10 14 1c 27 3a 49 5e 7c a5 be d7 ed fb fd fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp 0.005 0: 1 1 1 2 2 2 3 4 5 5 6 8 9 b d f 13 16 19 1e 25 2a 30 39 45 4e 58 66 78 84 92 a3 b8 c3 d0 de eb f1 f6 fa fd fe fe fe fe fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp2 0.005 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 2 2 4 6 8 b 10 18 1f 2a 3a 55 69 83 a5 cd e0 f1 fb fe fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp 0.01 0: 2 2 3 4 5 5 6 8 9 b d f 13 16 19 1e 25 2a 30 39 45 4e 58 66 78 84 92 a3 b8 c3 d0 de eb f1 f6 fa fd fe fe fe fe fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp2 0.01 0: 0 0 0 0 0 0 0 0 0 0 0 1 1 2 2 4 6 8 b 10 18 1f 2a 3a 55 69 83 a5 cd e0 f1 fb fe fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp 0.05 0: c e 10 13 18 1b 1f 25 2e 34 3b 45 54 5d 69 78 8c 98 a7 b8 cb d6 e0 eb f4 f8 fb fd fe fe fe fe fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp2 0.05 0: 0 0 1 1 2 3 4 6 9 c 11 18 25 30 3f 55 78 90 ad cd eb f5 fc fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp 0.1 0: 18 1b 1f 25 2e 34 3b 45 54 5d 69 78 8c 98 a7 b8 cb d6 e0 eb f4 f8 fb fd fe fe fe fe fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp2 0.1 0: 2 3 4 6 9 c 11 18 25 30 3f 55 78 90 ad cd eb f5 fc fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp 1 0: a1 ad bb cb dc e5 ed f4 fa fc fd fe fe fe fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp2 1 0: a1 b9 d3 eb fa fd fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp 2e-005 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 3 3 4 5 6 7 9 a c f 11 14 18 1e 23 28 30 3b 43 4d 5a 6d 7a 8a a0 bc ce e4 ff
+exp2 2e-005 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 2 3 4 6 a d 11 19 26 32 42 5b 85 a4 cc ff
+exp 5e-005 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 3 3 4 5 6 7 9 b d f 12 15 1a 1e 23 29 32 39 41 4c 5c 66 73 84 99 a7 b6 c8 dd e8 f4 ff
+exp2 5e-005 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 2 3 4 6 a d 12 19 27 32 41 59 7c 95 b1 d1 ed f7 fd fe
+exp 0.00013 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 3 4 4 5 6 8 9 b d 10 12 15 19 1f 24 29 30 3b 42 4c 58 69 74 81 92 a7 b3 c1 d0 e0 e8 f0 f6 fb fd fe ff
+exp2 0.00013 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 2 2 4 5 7 b 11 16 1e 2a 3e 4e 64 83 ac c5 dd f1 fc fe fe fe ff ff ff ff
+exp 0.0002 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 2 2 3 3 4 5 6 7 8 a c e 10 14 18 1c 20 26 2f 35 3c 47 55 5f 6b 7a 8e 9b a9 ba cd d7 e2 ec f5 f8 fb fd fe fe fe fe
+exp2 0.0002 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 2 3 4 6 a d 12 19 27 32 41 59 7c 94 b1 d1 ed f7 fc fe fe fe ff ff ff ff ff ff
+exp 0.00034 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 2 2 3 3 4 5 6 7 8 a c e 11 15 18 1b 21 28 2e 34 3d 4a 53 5e 6c 7f 8b 9a ab bf cb d7 e3 ef f4 f8 fc fe fe fe fe fe fe fe ff
+exp2 0.00034 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 2 3 4 7 9 d 13 1d 25 31 44 61 77 93 b5 da ea f6 fd fe fe fe ff ff ff ff ff ff ff ff ff
+exp 0.0007 0: 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 2 2 3 3 4 5 6 7 8 b c e 11 15 18 1c 22 29 2f 36 3f 4c 55 60 6f 82 8e 9c ae c2 cd d9 e5 f0 f5 f9 fc fe fe fe fe fe fe fe ff ff ff ff ff
+exp2 0.0007 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 2 2 3 5 8 a e 14 1e 27 34 47 66 7c 98 ba de ed f8 fd fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff
+exp 0.0023 0: 0 0 0 0 1 1 1 1 2 2 3 3 4 5 6 7 9 a c e 12 14 17 1c 22 27 2d 35 41 48 52 5f 71 7c 8a 9b b0 bc c9 d8 e6 ed f3 f9 fc fd fe fe fe fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff
+exp2 0.0023 0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 2 3 5 7 9 d 15 1b 24 32 4a 5c 75 96 bf d5 e9 f7 fe fe fe fe ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+linear 0 65535: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 2 2 3 3 4 5 6 7 9 a c f 12 15 19 1f 24 2a 33 3f 48 55 66 7f 91 aa cc
+linear 1 1000: 0 0 0 0 0 0 0 0 0 0 1 1 1 2 2 3 3 4 5 6 7 9 a c 10 12 15 19 20 25 2b 34 41 4a 56 68 82 95 ad d0 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+linear 100 200: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 6 47 76 b4 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+linear 200 100: ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff f8 b7 88 4a 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+linear 5 5: 0 0 0 0 0 0 0 0 0 0 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+linear 0 1: ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+linear 1000 60000: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 2 4 5 7 9 d f 13 18 1f 24 2a 34 42 4c 5a 6c 89 9d b8 de
+linear -10 50: 2e 2f 30 31 33 34 35 38 3b 3d 41 45 4c 51 57 60 6e 78 85 97 b2 c5 df ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+
+[Glide 21, section 12: the other helpers]
+guEndianSwapWords 56781234, guEndianSwapBytes 7856
+
+[Glide 21, section 13: 3df files]
+rgb332, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 0, 85 bytes
+  loaded 1: 6bdd9d03, table 1f116dc5
+rgb332, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 0, 43 bytes
+  loaded 1: aea2fade, table 1f116dc5
+rgb332, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 0, 15 bytes
+  loaded 1: 09c8166a, table 1f116dc5
+yiq, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 1, 85 bytes
+  loaded 1: 6bdd9d03, table 1416e27e
+yiq, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 1, 43 bytes
+  loaded 1: aea2fade, table 1416e27e
+yiq, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 1, 15 bytes
+  loaded 1: 09c8166a, table 1416e27e
+a8, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 2, 85 bytes
+  loaded 1: 6bdd9d03, table 1f116dc5
+a8, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 2, 43 bytes
+  loaded 1: aea2fade, table 1f116dc5
+a8, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 2, 15 bytes
+  loaded 1: 09c8166a, table 1f116dc5
+i8, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 3, 85 bytes
+  loaded 1: 6bdd9d03, table 1f116dc5
+i8, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 3, 43 bytes
+  loaded 1: aea2fade, table 1f116dc5
+i8, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 3, 15 bytes
+  loaded 1: 09c8166a, table 1f116dc5
+ai44, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 4, 85 bytes
+  loaded 1: 6bdd9d03, table 1f116dc5
+ai44, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 4, 43 bytes
+  loaded 1: aea2fade, table 1f116dc5
+ai44, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 4, 15 bytes
+  loaded 1: 09c8166a, table 1f116dc5
+p8, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 5, 85 bytes
+  loaded 1: 6bdd9d03, table 1ed57dc5
+p8, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 5, 43 bytes
+  loaded 1: aea2fade, table 1ed57dc5
+p8, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 5, 15 bytes
+  loaded 1: 09c8166a, table 1ed57dc5
+argb8332, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 8, 170 bytes
+  loaded 1: af790826, table 1f116dc5
+argb8332, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 8, 86 bytes
+  loaded 1: 299ab592, table 1f116dc5
+argb8332, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 8, 30 bytes
+  loaded 1: 84e4dfb2, table 1f116dc5
+ayiq8422, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 9, 170 bytes
+  loaded 1: af790826, table 1416e27e
+ayiq8422, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 9, 86 bytes
+  loaded 1: 299ab592, table 1416e27e
+ayiq8422, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 9, 30 bytes
+  loaded 1: 84e4dfb2, table 1416e27e
+rgb565, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 10, 170 bytes
+  loaded 1: af790826, table 1f116dc5
+rgb565, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 10, 86 bytes
+  loaded 1: 299ab592, table 1f116dc5
+rgb565, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 10, 30 bytes
+  loaded 1: 84e4dfb2, table 1f116dc5
+argb1555, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 11, 170 bytes
+  loaded 1: af790826, table 1f116dc5
+argb1555, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 11, 86 bytes
+  loaded 1: 299ab592, table 1f116dc5
+argb1555, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 11, 30 bytes
+  loaded 1: 84e4dfb2, table 1f116dc5
+argb4444, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 12, 170 bytes
+  loaded 1: af790826, table 1f116dc5
+argb4444, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 12, 86 bytes
+  loaded 1: 299ab592, table 1f116dc5
+argb4444, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 12, 30 bytes
+  loaded 1: 84e4dfb2, table 1f116dc5
+ai88, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 13, 170 bytes
+  loaded 1: af790826, table 1f116dc5
+ai88, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 13, 86 bytes
+  loaded 1: 299ab592, table 1f116dc5
+ai88, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 13, 30 bytes
+  loaded 1: 84e4dfb2, table 1f116dc5
+ap88, aspect 1 1: 1; 8x8, lods 8 5, aspect 3, format 14, 170 bytes
+  loaded 1: af790826, table 1ed57dc5
+ap88, aspect 2 1: 1; 8x4, lods 8 5, aspect 2, format 14, 86 bytes
+  loaded 1: 299ab592, table 1ed57dc5
+ap88, aspect 1 8: 1; 1x8, lods 8 5, aspect 6, format 14, 30 bytes
+  loaded 1: 84e4dfb2, table 1ed57dc5
+nosuch, aspect 1 1: 0; 8x8, lods 8 5, aspect 3, format 0, 0 bytes
+nosuch, aspect 2 1: 0; 8x4, lods 8 5, aspect 2, format 0, 0 bytes
+nosuch, aspect 1 8: 0; 1x8, lods 8 5, aspect 6, format 0, 0 bytes
+a file that isn't there: 0
+
+[Glide 21, section 14: the texture manager]
+TMU 0: 200000 free
+TMU 1: 200000 free
+TMU 2: fffffff9 free
+guTexAllocateMemory TMU 0, mask 1, largest 0, aspect 0, format 5: 0, 1fddd0 free
+  its record: 0 1 100 100 0 0 5 1 0 1 0 1 782800 58b 2 8 0 0 1 0 0 0
+  current: 0 ffffffff
+  changed: 1
+guTexAllocateMemory TMU 1, mask 2, largest 1, aspect 1, format 10: 1, 1fddd8 free
+  its record: 0 1 80 80 1 0 a 1 0 1 0 1 5c2804 a8b 2 8 1 1 2 0 0 0
+  current: 0 1
+  changed: 1
+guTexAllocateMemory TMU 0, mask 3, largest 2, aspect 2, format 5: 2, 1fd320 free
+  its record: 0 1 40 40 2 0 5 1 0 1 0 1 302808 58b 2 8 2 0 3 ffff8230 0 0
+  current: 2 1
+  changed: 1
+guTexAllocateMemory TMU 1, mask 1, largest 3, aspect 3, format 10: 3, 1fdbb0 free
+  its record: 0 1 20 20 3 0 a 1 0 1 0 1 8280c a8b 2 8 3 1 1 fffe0228 0 0
+  current: 2 3
+  changed: 1
+guTexAllocateMemory TMU 0, mask 2, largest 4, aspect 4, format 5: 4, 1fd2f8 free
+  its record: 0 1 10 10 4 0 5 1 0 1 0 1 2c2810 58b 2 8 4 0 2 ae0 0 0
+  current: 4 3
+  changed: 1
+guTexAllocateMemory TMU 1, mask 3, largest 5, aspect 5, format 10: 5, 1fdb70 free
+  its record: 0 1 8 8 5 0 a 1 0 1 0 1 442814 40000a8b 2 8 5 1 3 ffff79d0 1 0
+  current: 4 5
+  changed: 1
+guTexAllocateMemory TMU 0, mask 1, largest 6, aspect 6, format 5: 6, 1fd2e8 free
+  its record: 0 1 4 4 6 0 5 1 0 1 0 1 682818 58b 2 8 6 0 1 ae8 0 0
+  current: 6 5
+  changed: 1
+guTexAllocateMemory TMU 1, mask 2, largest 7, aspect 0, format 10: 7, 1fdb68 free
+  its record: 0 1 2 2 0 0 a 1 0 1 0 1 7c281c a8b 2 8 7 1 2 1370 0 0
+  current: 6 7
+  changed: 1
+guTexAllocateMemory TMU 0, mask 3, largest 8, aspect 1, format 5: 8, 1fd2e0 free
+  its record: 0 1 1 1 1 0 5 1 0 1 0 1 502820 58b 2 8 8 0 3 ffffd7bc 0 0
+  current: 8 7
+  changed: 1
+guTexAllocateMemory TMU 1, mask 1, largest 0, aspect 2, format 10: 9, 1eca50 free
+  its record: 0 1 100 100 2 0 a 1 0 1 0 1 382800 a8b 2 8 0 1 1 2498 0 0
+  current: 8 9
+  changed: 1
+guTexAllocateMemory TMU 0, mask 2, largest 1, aspect 3, format 5: a, 1f8e98 free
+  its record: 0 1 80 80 3 0 5 1 0 1 0 1 c2804 58b 2 8 1 0 2 2d20 0 0
+  current: a 9
+  changed: 1
+guTexAllocateMemory TMU 1, mask 3, largest 2, aspect 4, format 10: b, 1eb4f0 free
+  its record: 0 1 40 40 4 0 a 1 0 1 0 1 202808 a8b 2 8 2 1 3 fffff5b0 0 0
+  current: a b
+  changed: 1
+guTexGetMipMapInfo(1000) 1
+reset: 200000 free, current ffffffff
+reset: 200000 free, current ffffffff
+guTexCreateColorMipMap: 34107a13, f800
+256x256 textures of 16 bits that fit: 11, 0 free
+
+[Glide 21, section 30: swaps]
+60 swaps of interval 0: 0 tenths of a second, 0 until idle, 7 pending at most
+60 swaps of interval 1: 9 tenths of a second, 10 until idle, 7 pending at most
+60 swaps of interval 2: 18 tenths of a second, 20 until idle, 7 pending at most
+60 swaps of interval 3: 26 tenths of a second, 30 until idle, 7 pending at most
+60 swaps of interval 4: 35 tenths of a second, 40 until idle, 7 pending at most
+idle: busy 0, status ffff03f, pending 0
+grSstVideoLine from 0 to 524; grSstVRetraceOn 8% of the time
+2 buffers, frame 4 shown: back ffff, front ffff
+2 buffers, frame 8 shown: back ffff, front ffff
+2 buffers, frame 12 shown: back ffff, front ffff
+2 buffers, frame 16 shown: back ffff, front ffff
+2 buffers, frame 20 shown: back ffff, front ffff
+2 buffers, frame 24 shown: back ffff, front ffff
+2 buffers, frame 28 shown: back ffff, front ffff
+cleared with the front buffer to be drawn: back ffff, front ffff
+3 buffers, frame 4 shown: back ffff, front ffff
+3 buffers, frame 8 shown: back ffff, front ffff
+3 buffers, frame 12 shown: back ffff, front ffff
+3 buffers, frame 16 shown: back ffff, front ffff
+3 buffers, frame 20 shown: back ffff, front ffff
+3 buffers, frame 24 shown: back ffff, front ffff
+3 buffers, frame 28 shown: back ffff, front ffff
+cleared with the front buffer to be drawn: back ffff, front ffff
+
+[Glide 21, section 31: pixel and triangle statistics]
+at first: in 0, chroma 0, depth 0, alpha 0, out 0; triangles 0, drawn 0
+reset: in 0, chroma 0, depth 0, alpha 0, out 0; triangles 0, drawn 0
+a quad of 5000 pixels: in 5000, chroma 0, depth 0, alpha 0, out 0; triangles 2, drawn 2
+a clear: in 0, chroma 0, depth 0, alpha 0, out 0; triangles 0, drawn 0
+alpha test NEVER: in 5000, chroma 0, depth 0, alpha 0, out 0; triangles 2, drawn 2
+depth test NEVER: in 5000, chroma 0, depth 0, alpha 0, out 0; triangles 2, drawn 2
+all keyed: in 5000, chroma 0, depth 0, alpha 0, out 0; triangles 2, drawn 2
+half clipped: in 2500, chroma 0, depth 0, alpha 0, out 0; triangles 2, drawn 2
+negative culled: in 5000, chroma 0, depth 0, alpha 0, out 0; triangles 2, drawn 2
+positive culled: in 0, chroma 0, depth 0, alpha 0, out 0; triangles 2, drawn 0
+a triangle without an area: in 0, chroma 0, depth 0, alpha 0, out 0; triangles 1, drawn 0
+a point: in 1, chroma 0, depth 0, alpha 0, out 0; triangles 0, drawn 0
+a line of 40 pixels: in 40, chroma 0, depth 0, alpha 0, out 0; triangles 0, drawn 0
+an antialiased triangle: in 298, chroma 0, depth 0, alpha 0, out 0; triangles 1, drawn 1
+
+[Glide 21, section 32: the rest of the calls]
+(no grSstControl with 1 arguments)
+grSstControl(0): 0
+grSstControl(1): 0
+grSstControl(2): 0
+grSstControl(3): 0
+grSstControl(4): 0
+grSstControl(5): 0
+grSstControl(1): 0
+grSstVidMode(0, 0): 0
+grSstVidMode(0, 7): 7
+grSstVidMode(0, 14): e
+(no grCheckForRoom with 1 arguments)
+grCheckForRoom(100): 0
+after grGammaCorrectionValue the buffer still reads ffff
+the shameless plug: 0,0 to 639,479, 9b437aa0
+grSstConfigPipeline: 6
+
+[Glide 21, section 40: Glide 2.1's frame buffer]
+grLfbGetReadPtr(0) 1, grLfbGetWritePtr 1
+grLfbGetReadPtr(1) 1, grLfbGetWritePtr 1
+grLfbGetReadPtr(2) 1, grLfbGetWritePtr 1
+write front and back: 0 apart; read: 0
+read f800
+mode 0: 5678 1234 acf0 2468 59e0 48d1 b3c0 91a2 f800*2
+mode 1: acf8 2474 59d0 48c8 b3c0 9191 67a0 2342 f800*2
+mode 2: acf8 2474 59d0 48c8 b3c0 9191 67a0 2342 f800*2
+mode 4: 32af 6d7e d2dc a598 b3c0 9191 67a0 2342 f800*2
+mode 5: 32af 6d7e d2dc a598 b3c0 9191 67a0 2342 f800*2
+
+[Glide 21, section 121: 3dfx's logo]
+opened, with 3dfx's logo not turned off, in 7 seconds
+the front buffer after it: a8e22a45
+(no grSplash with 5 arguments)
+grSplash of frame 30: 0 seconds, back buffer a8e22a45
+
+End of the probe.
